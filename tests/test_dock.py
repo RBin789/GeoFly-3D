@@ -41,6 +41,7 @@ def dock(qgis_app, project, monkeypatch):
         monkeypatch.setattr(dock_module.QMessageBox, kind, lambda *a, _k=kind: shown.append((_k, a[-1])))
     iface = StubIface()
     d = GeoFlyDock(iface)
+    d.shown_messages = shown
     yield d
     d.deleteLater()
 
@@ -104,3 +105,86 @@ def test_home_set_on_map_before_polygon_is_usable(dock):
     assert dock.home_metric.x() == pytest.approx(X0 + 10)
     dock.generate()
     assert dock.btn_export.isEnabled(), dock.lbl_status.text()
+
+
+def select_camera(dock, key):
+    profile = CAMERA_PROFILES[key]
+    dock.drone.setCurrentIndex(dock.drone.findData(profile["drone"]))
+    dock.camera_mode.setCurrentIndex(dock.camera_mode.findData(key))
+
+
+def lito_test_flight_settings(dock):
+    """The first Lito X1 test flight: 48 MP, 16:9, 20 m, 80 % / 70 %, 2 m/s, no hover."""
+    select_camera(dock, "litox1_48")
+    dock.aspect.setCurrentIndex(dock.aspect.findData("16:9"))
+    dock.altitude.setValue(20)
+    dock.front.setValue(80)
+    dock.side.setValue(70)
+    dock.speed.setValue(2.0)
+    dock.hover.setValue(0)
+
+
+def test_default_settings_have_no_timing_warning(dock):
+    assert dock.lbl_timing.text().startswith("Camera OK")
+    assert dock.btn_fix_speed.isHidden() and dock.btn_fix_hover.isHidden()
+    assert dock.aspect.currentData() == "4:3"
+    assert dock.hover.value() == 0
+
+
+def test_photo_format_changes_image_size_label(dock):
+    select_camera(dock, "litox1_48")
+    assert "8064×6048 px (4:3)" in dock.lbl_camera_info.text()
+    dock.aspect.setCurrentIndex(dock.aspect.findData("16:9"))
+    assert "8064×4536 px (16:9)" in dock.lbl_camera_info.text()
+
+
+def test_too_close_photos_show_warning_and_fixes(dock):
+    lito_test_flight_settings(dock)
+    assert dock.lbl_timing.text().startswith("⚠")
+    assert "48 MP needs at least 5 s" in dock.lbl_timing.text()
+    assert not dock.btn_fix_speed.isHidden()
+    assert dock.btn_fix_speed.text() == "Slow to 0.6 m/s"
+    assert dock.btn_fix_hover.text() == "Hover 4 s at each photo"
+
+
+def test_slow_down_fix(dock):
+    lito_test_flight_settings(dock)
+    dock.btn_fix_speed.click()
+    assert dock.speed.value() == pytest.approx(0.6)
+    assert dock.lbl_timing.text().startswith("Camera OK")
+
+
+def test_hover_fix(dock):
+    lito_test_flight_settings(dock)
+    dock.btn_fix_hover.click()
+    assert dock.hover.value() == 4
+    assert dock.speed.value() == pytest.approx(2.0)
+    assert dock.lbl_timing.text().startswith("Camera OK")
+
+
+def test_generate_warns_and_export_asks_first(dock, monkeypatch, tmp_path):
+    import geofly_qgis.dock as dock_module
+    lito_test_flight_settings(dock)
+    dock.iface.layer = polygon_layer(60.0)
+    dock.load_selected_polygon()
+    dock.generate()
+    assert "⚠" in dock.lbl_status.text() and "photo gaps are shorter" in dock.lbl_status.text()
+
+    asked = []
+    dialogs = []
+    monkeypatch.setattr(dock_module.QMessageBox, "question",
+                        lambda *a: asked.append(a[2]) or dock_module.QMessageBox.StandardButton.No)
+    monkeypatch.setattr(dock_module.QFileDialog, "getSaveFileName",
+                        lambda *a: dialogs.append(a) or (str(tmp_path / "m.kmz"), ""))
+    dock.export()
+    assert asked and not dialogs, "declining must stop before the save dialog"
+
+    dock.btn_fix_hover.click()
+    asked.clear()
+    dock.export()
+    assert not asked and dialogs
+    kmz = [p for p in tmp_path.iterdir() if p.suffix == ".kmz"]
+    assert kmz
+    import zipfile
+    with zipfile.ZipFile(kmz[0]) as z:
+        assert "<wpml:hoverTime>4</wpml:hoverTime>" in z.read("wpmz/waylines.wpml").decode()
