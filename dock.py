@@ -34,11 +34,20 @@ from .core.flight import (
     transform_geometry,
     transform_point,
 )
-from .core.cameras import CAMERA_PROFILES, DRONE_MODES, profile_label, spacing_for_camera
+from .core.cameras import (
+    ASPECT_RATIOS,
+    CAMERA_PROFILES,
+    DEFAULT_ASPECT,
+    DRONE_MODES,
+    image_size_px,
+    profile_label,
+    spacing_for_camera,
+)
 from .core.terrain import apply_constant_height, apply_terrain
 from .core.dji_exporter import export_kmz
 from .core.layers import build_mission_layers
 from .core.mission import export_points, merge_waypoints, mission_stats
+from .core.photo_timing import MAX_HOVER_S, MIN_SPEED_MS, check_mission, check_spacing
 from .core.version import plugin_version
 
 
@@ -58,6 +67,8 @@ class GeoFlyDock(QDockWidget):
         self._map_tool = None
         self._previous_map_tool = None
         self.generated_layers = []
+        self._suggested_speed = None
+        self._suggested_hover = None
         self._build_ui()
         self.refresh_rasters()
 
@@ -93,21 +104,31 @@ class GeoFlyDock(QDockWidget):
         self.camera_mode = QComboBox()
         self.lbl_camera_info = QLabel("")
         self.lbl_camera_info.setWordWrap(True)
+        self.aspect = QComboBox()
+        for aspect in ASPECT_RATIOS:
+            self.aspect.addItem(aspect, aspect)
+        self.aspect.setCurrentIndex(self.aspect.findData(DEFAULT_ASPECT))
+        self.aspect.setToolTip("Must match the photo format set in DJI Fly. 4:3 covers more ground per photo.")
         self.altitude = QDoubleSpinBox(); self.altitude.setRange(10, 500); self.altitude.setValue(110); self.altitude.setSuffix(" m AGL")
         self.front = QSpinBox(); self.front.setRange(0, 95); self.front.setValue(75); self.front.setSuffix(" %")
         self.side = QSpinBox(); self.side.setRange(0, 95); self.side.setValue(75); self.side.setSuffix(" %")
         self.angle = QDoubleSpinBox(); self.angle.setRange(0, 359.9); self.angle.setValue(0); self.angle.setSuffix("°")
-        self.speed = QDoubleSpinBox(); self.speed.setRange(1, 15); self.speed.setValue(6); self.speed.setSuffix(" m/s")
+        self.speed = QDoubleSpinBox(); self.speed.setDecimals(1); self.speed.setRange(MIN_SPEED_MS, 15); self.speed.setValue(6); self.speed.setSuffix(" m/s")
+        self.hover = QSpinBox(); self.hover.setRange(0, MAX_HOVER_S); self.hover.setValue(0); self.hover.setSuffix(" s")
+        self.hover.setSpecialValueText("Off (fly through)")
+        self.hover.setToolTip("Hover this long at every photo waypoint, so the camera is ready for the next photo.")
         self.gimbal = QSpinBox(); self.gimbal.setRange(-90, 60); self.gimbal.setValue(-90); self.gimbal.setSuffix("°")
         self.cross = QCheckBox("Cross-grid flight (+90°)")
         form.addRow("Drone:", self.drone)
         form.addRow("Camera / resolution:", self.camera_mode)
         form.addRow("", self.lbl_camera_info)
+        form.addRow("Photo format:", self.aspect)
         form.addRow("Altitude:", self.altitude)
         form.addRow("Front overlap:", self.front)
         form.addRow("Side overlap:", self.side)
         form.addRow("Direction (N=0°):", self.angle)
         form.addRow("Speed:", self.speed)
+        form.addRow("Hover at photos:", self.hover)
         form.addRow("Gimbal:", self.gimbal)
         form.addRow(self.cross)
         lay.addWidget(param_box)
@@ -125,6 +146,16 @@ class GeoFlyDock(QDockWidget):
         self.lbl_spacing = QLabel("")
         self.lbl_spacing.setWordWrap(True)
         lay.addWidget(self.lbl_spacing)
+
+        self.lbl_timing = QLabel("")
+        self.lbl_timing.setWordWrap(True)
+        lay.addWidget(self.lbl_timing)
+        fixes = QHBoxLayout()
+        self.btn_fix_speed = QPushButton("")
+        self.btn_fix_hover = QPushButton("")
+        fixes.addWidget(self.btn_fix_speed)
+        fixes.addWidget(self.btn_fix_hover)
+        lay.addLayout(fixes)
 
         buttons = QHBoxLayout()
         self.btn_generate = QPushButton("Generate mission")
@@ -148,8 +179,11 @@ class GeoFlyDock(QDockWidget):
         self.btn_export.clicked.connect(self.export)
         self.drone.currentIndexChanged.connect(self._refresh_camera_modes)
         self.camera_mode.currentIndexChanged.connect(self.update_spacing_label)
-        for w in (self.altitude, self.front, self.side, self.speed):
+        self.aspect.currentIndexChanged.connect(self.update_spacing_label)
+        for w in (self.altitude, self.front, self.side, self.speed, self.hover):
             w.valueChanged.connect(self.update_spacing_label)
+        self.btn_fix_speed.clicked.connect(self.apply_suggested_speed)
+        self.btn_fix_hover.clicked.connect(self.apply_suggested_hover)
         self._refresh_camera_modes()
         self.update_spacing_label()
 
@@ -187,19 +221,70 @@ class GeoFlyDock(QDockWidget):
             key = "mini4pro_12"
         return CAMERA_PROFILES[key]
 
+    def _aspect(self):
+        return self.aspect.currentData() or DEFAULT_ASPECT
+
+    def _spacing(self, profile):
+        return spacing_for_camera(
+            self.altitude.value(), self.front.value(), self.side.value(), profile, self._aspect()
+        )
+
+    def _spacing_check(self, profile, calc):
+        return check_spacing(
+            calc["photo_spacing_m"], self.speed.value(), self.hover.value(), profile["min_photo_interval_s"]
+        )
+
     def update_spacing_label(self):
         profile = self._camera_profile()
-        calc = spacing_for_camera(self.altitude.value(), self.front.value(), self.side.value(), profile)
-        self.lbl_camera_info.setText(
-            f'{profile["note"]} | {profile["image_w_px"]}×{profile["image_h_px"]} px'
-        )
-        interval_s = calc["photo_spacing_m"] / max(0.1, self.speed.value())
+        calc = self._spacing(profile)
+        width, height = image_size_px(profile, self._aspect())
+        self.lbl_camera_info.setText(f'{profile["note"]} | {width}×{height} px ({self._aspect()})')
+        timing = self._spacing_check(profile, calc)
         self.lbl_spacing.setText(
             f'{profile["drone"]} — {profile["mode"]}: footprint '
             f'{calc["footprint_cross_m"]:.1f} × {calc["footprint_along_m"]:.1f} m | '
             f'lines {calc["line_spacing_m"]:.1f} m | photos {calc["photo_spacing_m"]:.1f} m | '
-            f'geom. GSD {calc["gsd_cm_px"]:.2f} cm/px | photo Δt ~{interval_s:.1f} s'
+            f'geom. GSD {calc["gsd_cm_px"]:.2f} cm/px | photo Δt ~{timing["interval_s"]:.1f} s'
         )
+        self._show_timing(profile, timing)
+
+    def _show_timing(self, profile, timing):
+        self._suggested_speed = timing["suggested_speed_ms"]
+        self._suggested_hover = timing["suggested_hover_s"]
+        if timing["ok"]:
+            self.lbl_timing.setText(
+                f'Camera OK: a photo every ~{timing["interval_s"]:.1f} s; '
+                f'{profile["mode"]} needs at least {timing["min_interval_s"]:.0f} s.'
+            )
+            self.lbl_timing.setStyleSheet("")
+            self.btn_fix_speed.hide()
+            self.btn_fix_hover.hide()
+            return
+        self.lbl_timing.setText(
+            f'⚠ Photos planned every ~{timing["interval_s"]:.1f} s, but {profile["mode"]} needs at least '
+            f'{timing["min_interval_s"]:.0f} s between photos. They would fire late and land in the wrong places.'
+        )
+        self.lbl_timing.setStyleSheet("color: #b35c00;")
+        can_slow = self._suggested_speed is not None and self._suggested_speed < self.speed.value()
+        self.btn_fix_speed.setVisible(can_slow)
+        if can_slow:
+            self.btn_fix_speed.setText(f"Slow to {self._suggested_speed:.1f} m/s")
+        can_hover = self._suggested_hover is not None and self._suggested_hover > self.hover.value()
+        self.btn_fix_hover.setVisible(can_hover)
+        if can_hover:
+            self.btn_fix_hover.setText(f"Hover {self._suggested_hover} s at each photo")
+
+    def apply_suggested_speed(self):
+        if self._suggested_speed is not None:
+            self.speed.setValue(self._suggested_speed)
+
+    def apply_suggested_hover(self):
+        if self._suggested_hover is not None:
+            self.hover.setValue(self._suggested_hover)
+
+    def _mission_timing(self):
+        profile = self._camera_profile()
+        return check_mission(self.waypoints, self.speed.value(), self.hover.value(), profile["min_photo_interval_s"])
 
     def load_selected_polygon(self):
         layer = self.iface.activeLayer()
@@ -278,7 +363,7 @@ class GeoFlyDock(QDockWidget):
                 raise ValueError("Set the Home point.")
 
             profile = self._camera_profile()
-            calc = spacing_for_camera(self.altitude.value(), self.front.value(), self.side.value(), profile)
+            calc = self._spacing(profile)
             line_spacing = calc["line_spacing_m"]
             photo_spacing = calc["photo_spacing_m"]
             seg1, wp1 = generate_grid(self.polygon_metric, line_spacing, photo_spacing, self.angle.value(), 1)
@@ -301,7 +386,7 @@ class GeoFlyDock(QDockWidget):
             self.segments = segments
             self.waypoints = waypoints
             self._create_layers(home_ground)
-            stats = mission_stats(waypoints, self.speed.value())
+            stats = mission_stats(waypoints, self.speed.value(), self.hover.value())
             photos = stats["photos"]
             dist = stats["distance_m"]
             mins = stats["minutes"]
@@ -310,12 +395,22 @@ class GeoFlyDock(QDockWidget):
             self.lbl_status.setText(
                 f'{profile["drone"]} / {profile["mode"]} | Mission: {len(waypoints)} waypoints | '
                 f'{photos} photos | {dist/1000:.2f} km | ~{mins:.1f} min | {parts} KMZ | '
-                f'GSD {calc["gsd_cm_px"]:.2f} cm/px{terrain_txt}'
+                f'GSD {calc["gsd_cm_px"]:.2f} cm/px{terrain_txt}{self._mission_timing_text()}'
             )
             self.btn_export.setEnabled(True)
         except Exception as exc:
             QMessageBox.critical(self, "GeoFly — error", str(exc))
             self.lbl_status.setText(f"Error: {exc}")
+
+    def _mission_timing_text(self):
+        timing = self._mission_timing()
+        if timing["ok"]:
+            return ""
+        return (
+            f'\n⚠ {timing["too_short"]} of {timing["pairs"]} photo gaps are shorter than the camera\'s '
+            f'{timing["min_interval_s"]:.0f} s (shortest ~{timing["shortest_s"]:.1f} s). '
+            f'Slow down or add hover before exporting.'
+        )
 
     def _remove_old_layers(self):
         project = QgsProject.instance()
@@ -357,6 +452,19 @@ class GeoFlyDock(QDockWidget):
                     f'No DJI Fly export profile is configured for {profile["drone"]}.'
                 )
                 return
+            timing = self._mission_timing()
+            if not timing["ok"]:
+                answer = QMessageBox.question(
+                    self,
+                    "GeoFly — photos too close together",
+                    f'{timing["too_short"]} of {timing["pairs"]} photo gaps are shorter than the '
+                    f'{timing["min_interval_s"]:.0f} s the camera needs, so some photos will be taken late '
+                    f'and overlap will be lower than planned.\n\nExport anyway?',
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
             path, _ = QFileDialog.getSaveFileName(self, "Save DJI KMZ", "GeoFly_QGIS_Mission.kmz", "KMZ (*.kmz)")
             if not path:
                 return
@@ -366,7 +474,10 @@ class GeoFlyDock(QDockWidget):
             wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
             to_wgs = QgsCoordinateTransform(self.metric_crs, wgs84, QgsProject.instance())
             data = export_points(self.waypoints, to_wgs)
-            outputs = export_kmz(path, data, self.altitude.value(), self.speed.value(), self.gimbal.value(), dji_profile=dji_profile)
+            outputs = export_kmz(
+                path, data, self.altitude.value(), self.speed.value(), self.gimbal.value(),
+                dji_profile=dji_profile, hover_s=self.hover.value(),
+            )
             QMessageBox.information(self, "GeoFly", "KMZ created:\n" + "\n".join(outputs))
             self.lbl_status.setText(f"Export complete: {len(outputs)} KMZ file(s).")
         except Exception as exc:

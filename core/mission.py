@@ -24,11 +24,14 @@ def merge_waypoints(first, second):
     return merged
 
 
-def mission_stats(waypoints, speed_ms):
-    """Return photo count, path length, flight time and number of KMZ files."""
+def mission_stats(waypoints, speed_ms, hover_s=0):
+    """Return photo count, path length, flight time and number of KMZ files.
+
+    hover_s is the hover time added at every photo waypoint.
+    """
     photos = sum(1 for w in waypoints if w.get("photo"))
     distance_m = path_distance_m(waypoints)
-    seconds = distance_m / max(0.1, speed_ms)
+    seconds = distance_m / max(0.1, speed_ms) + photos * max(0, hover_s)
     return {
         "waypoints": len(waypoints),
         "photos": photos,

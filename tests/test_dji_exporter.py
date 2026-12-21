@@ -7,6 +7,7 @@ intended change, run:  UPDATE_GOLDEN=1 ./run_tests.sh tests/test_dji_exporter.py
 
 import math
 import os
+import re
 import zipfile
 
 import pytest
@@ -141,3 +142,59 @@ def test_validate_rejects_bad_waypoints(change, message):
 def test_validate_rejects_empty():
     with pytest.raises(ValueError, match="no waypoints"):
         validate_waypoints([])
+
+
+# --- hover at photo points --------------------------------------------------------
+
+
+def waylines_text(path):
+    return [v for k, v in read_kmz(path).items() if k.endswith("waylines.wpml")][0]
+
+
+@pytest.mark.parametrize("profile", sorted(DJI_FLY_PROFILES))
+def test_hover_zero_is_identical_to_default(tmp_path, fixed_time, profile):
+    wps = sample_waypoints(12)
+    a = export_kmz(str(tmp_path / "a"), wps, 50.0, 5.0, dji_profile=profile)[0]
+    b = export_kmz(str(tmp_path / "b"), wps, 50.0, 5.0, dji_profile=profile, hover_s=0)[0]
+    assert read_kmz(a) == read_kmz(b)
+
+
+@pytest.mark.parametrize("profile", sorted(DJI_FLY_PROFILES))
+def test_hover_added_to_every_photo_waypoint(tmp_path, profile):
+    wps = sample_waypoints(12)
+    text = waylines_text(export_kmz(str(tmp_path / "m"), wps, 50.0, 5.0, dji_profile=profile, hover_s=4)[0])
+    photos = sum(w["photo"] for w in wps)
+    extra = 1 if DJI_FLY_PROFILES[profile]["format"] == "legacy_geofly" else 0  # legacy first-waypoint hover
+    assert text.count("<wpml:hoverTime>4</wpml:hoverTime>") == photos
+    assert text.count("<wpml:actionActuatorFunc>hover<") == photos + extra
+    for placemark in re.findall(r"<Placemark>.*?</Placemark>", text, re.S):
+        assert ("takePhoto" in placemark) == ("<wpml:hoverTime>4<" in placemark)
+
+
+def test_native_hover_layout_matches_djifly(tmp_path):
+    """Lito X1 reference mission made in DJI Fly: hover sits in the photo's parallel group, whole seconds."""
+    text = waylines_text(export_kmz(str(tmp_path / "m"), sample_waypoints(6), 50.0, 5.0, dji_profile="litox1", hover_s=3)[0])
+    group = re.search(r"<wpml:actionGroup>(?:(?!</wpml:actionGroup>).)*takePhoto.*?</wpml:actionGroup>", text, re.S).group(0)
+    assert "<wpml:actionGroupMode>parallel</wpml:actionGroupMode>" in group
+    assert re.search(
+        r"<wpml:actionActuatorFunc>hover</wpml:actionActuatorFunc>\s*<wpml:actionActuatorFuncParam>\s*"
+        r"<wpml:hoverTime>3</wpml:hoverTime>\s*</wpml:actionActuatorFuncParam>", group
+    )
+    ids = re.findall(r"<wpml:actionId>(\d+)</wpml:actionId>", text)
+    assert len(ids) == len(set(ids)), "action ids must be unique"
+
+
+def test_legacy_hover_follows_photo_in_sequence(tmp_path):
+    text = waylines_text(export_kmz(str(tmp_path / "m"), sample_waypoints(6), 50.0, 5.0, dji_profile="mini4pro", hover_s=2)[0])
+    for placemark in re.findall(r"<Placemark>.*?</Placemark>", text, re.S):
+        if "takePhoto" in placemark:
+            funcs = re.findall(r"<wpml:actionActuatorFunc>(\w+)<", placemark)
+            assert funcs[-2:] == ["takePhoto", "hover"]
+            ids = re.findall(r"<wpml:actionId>(\d+)<", placemark)
+            assert len(ids) == len(set(ids))
+
+
+@pytest.mark.parametrize("hover", [-1, 31, 2.5])
+def test_hover_must_be_whole_seconds_in_range(tmp_path, hover):
+    with pytest.raises(ValueError, match="Hover time must be a whole number"):
+        export_kmz(str(tmp_path / "m"), sample_waypoints(3), 50.0, 5.0, dji_profile="litox1", hover_s=hover)

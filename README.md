@@ -28,7 +28,8 @@ Contact: **arminipitolas@gmail.com**
   - speed;
   - gimbal pitch.
 - Single-grid or **cross-grid (+90°)** flight.
-- Calculation of **camera footprint, line spacing, photo spacing and estimated GSD**.
+- Calculation of **camera footprint, line spacing, photo spacing and estimated GSD**, for **4:3 or 16:9** photos.
+- **Photo timing check:** warns when photos are planned closer together than the camera can take them, and offers to slow down or hover at each photo.
 - Profiles available in the selector:
   - DJI Mini 5 Pro — 12 MP / 50 MP;
   - DJI Mini 4 Pro — 12 MP / 48 MP;
@@ -56,6 +57,17 @@ executeHeight = target_AGL + (waypoint_ground_elevation - home_ground_elevation)
 The `agl_check` field lets you verify that the resulting height stays consistent with the planned AGL.
 
 > **Warning:** a DTM represents the bare terrain, whereas a DSM may include buildings and vegetation. The pilot is responsible for choosing the appropriate surface and checking for real obstacles.
+
+## Photo timing
+
+The drone flies through waypoints without stopping (DJI Fly's default hover time is 0 s), and the camera needs a few seconds between photos: about **5 s in 48/50 MP** (measured on a DJI Lito X1) and an estimated **2 s in 12 MP**. If photos are planned closer together in time than that, they are taken late, land in the wrong places, and overlap drops.
+
+The panel shows the planned time between photos and warns when it is too short. It offers two fixes:
+
+- **Slow down** to the fastest speed that leaves the camera enough time.
+- **Hover at photos:** the drone hovers a few whole seconds at every photo waypoint (written into the KMZ the same way DJI Fly writes a waypoint hover). It is off by default, and with it off the exported KMZ is unchanged.
+
+Set **Photo format** to the format chosen in DJI Fly. 16:9 photos cover about 25% less ground along the flight line than 4:3, so 4:3 is recommended for mapping.
 
 ## Installing from the ZIP file
 
