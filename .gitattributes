@@ -1,0 +1,7 @@
+# Development files left out of plugin archives made with `git archive`.
+tests/ export-ignore
+run_tests.sh export-ignore
+pytest.ini export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore
+CLAUDE.md export-ignore

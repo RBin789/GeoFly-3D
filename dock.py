@@ -1,8 +1,3 @@
-import configparser
-import math
-import os
-
-from qgis.PyQt.QtCore import Qt, QVariant
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -24,8 +19,6 @@ from qgis.core import (
     Qgis,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
-    QgsFeature,
-    QgsField,
     QgsGeometry,
     QgsPointXY,
     QgsProject,
@@ -38,23 +31,15 @@ from qgis.gui import QgsMapToolEmitPoint
 from .core.flight import (
     generate_grid,
     metric_crs_for_geometry,
-    path_distance_m,
     transform_geometry,
     transform_point,
 )
 from .core.cameras import CAMERA_PROFILES, DRONE_MODES, profile_label, spacing_for_camera
 from .core.terrain import apply_constant_height, apply_terrain
 from .core.dji_exporter import export_kmz
-
-
-def plugin_version():
-    """Return the plugin version from metadata.txt, or an empty string if unavailable."""
-    parser = configparser.ConfigParser(interpolation=None)
-    try:
-        parser.read(os.path.join(os.path.dirname(__file__), "metadata.txt"), encoding="utf-8")
-        return parser.get("general", "version", fallback="").strip()
-    except configparser.Error:
-        return ""
+from .core.layers import build_mission_layers
+from .core.mission import export_points, merge_waypoints, mission_stats
+from .core.version import plugin_version
 
 
 class GeoFlyDock(QDockWidget):
@@ -299,12 +284,7 @@ class GeoFlyDock(QDockWidget):
             if self.cross.isChecked():
                 seg2, wp2 = generate_grid(self.polygon_metric, line_spacing, photo_spacing, (self.angle.value() + 90.0) % 360.0, 2)
                 segments.extend(seg2)
-                # Avoid exact duplicate at transition when possible.
-                if waypoints and wp2:
-                    p0, p1 = waypoints[-1]["point"], wp2[0]["point"]
-                    if math.hypot(p1.x()-p0.x(), p1.y()-p0.y()) < 0.05:
-                        wp2 = wp2[1:]
-                waypoints.extend(wp2)
+                waypoints = merge_waypoints(waypoints, wp2)
 
             if self.terrain.isChecked():
                 dem = self._selected_dem()
@@ -318,11 +298,11 @@ class GeoFlyDock(QDockWidget):
             self.segments = segments
             self.waypoints = waypoints
             self._create_layers(home_ground)
-            photos = sum(1 for w in waypoints if w.get("photo"))
-            dist = path_distance_m(waypoints)
-            secs = dist / max(0.1, self.speed.value())
-            mins = secs / 60.0
-            parts = math.ceil(len(waypoints) / 200.0)
+            stats = mission_stats(waypoints, self.speed.value())
+            photos = stats["photos"]
+            dist = stats["distance_m"]
+            mins = stats["minutes"]
+            parts = stats["kmz_parts"]
             terrain_txt = f" | Home MSL {home_ground:.1f} m" if home_ground is not None else ""
             self.lbl_status.setText(
                 f'{profile["drone"]} / {profile["mode"]} | Mission: {len(waypoints)} waypoints | '
@@ -351,45 +331,13 @@ class GeoFlyDock(QDockWidget):
         if group is None:
             group = project.layerTreeRoot().addGroup("GeoFly")
 
-        # Flight lines
-        lines = QgsVectorLayer(f"LineString?crs={project_crs.authid()}", "GeoFly - Flight lines", "memory")
-        lines.dataProvider().addAttributes([QgsField("grid", QVariant.Int), QgsField("row", QVariant.Int)])
-        lines.updateFields()
-        feats = []
-        for item in self.segments:
-            g = QgsGeometry(item["geometry"])
-            g.transform(to_project)
-            f = QgsFeature(lines.fields()); f.setGeometry(g); f["grid"] = item["grid"]; f["row"] = item["row"]; feats.append(f)
-        lines.dataProvider().addFeatures(feats); lines.updateExtents()
-        project.addMapLayer(lines, False); group.addLayer(lines); self.generated_layers.append(lines.id())
-
-        # Waypoints
-        pts = QgsVectorLayer(f"Point?crs={project_crs.authid()}", "GeoFly - Waypoints", "memory")
-        pts.dataProvider().addAttributes([
-            QgsField("id", QVariant.Int), QgsField("type", QVariant.String), QgsField("photo", QVariant.Int),
-            QgsField("grid", QVariant.Int), QgsField("ground_msl", QVariant.Double),
-            QgsField("execute_h", QVariant.Double), QgsField("agl_check", QVariant.Double),
-        ])
-        pts.updateFields(); feats = []
-        for i, wp in enumerate(self.waypoints):
-            p = to_project.transform(wp["point"])
-            f = QgsFeature(pts.fields()); f.setGeometry(QgsGeometry.fromPointXY(p))
-            f["id"] = i; f["type"] = wp.get("kind", ""); f["photo"] = 1 if wp.get("photo") else 0
-            f["grid"] = wp.get("grid", 1)
-            if wp.get("ground_msl") is not None: f["ground_msl"] = float(wp["ground_msl"])
-            f["execute_h"] = float(wp["execute_h"]); f["agl_check"] = float(wp["agl_check"])
-            feats.append(f)
-        pts.dataProvider().addFeatures(feats); pts.updateExtents()
-        project.addMapLayer(pts, False); group.addLayer(pts); self.generated_layers.append(pts.id())
-
-        # Home
-        home = QgsVectorLayer(f"Point?crs={project_crs.authid()}", "GeoFly - Home", "memory")
-        home.dataProvider().addAttributes([QgsField("ground_msl", QVariant.Double)]); home.updateFields()
-        hp = to_project.transform(self.home_metric)
-        hf = QgsFeature(home.fields()); hf.setGeometry(QgsGeometry.fromPointXY(hp))
-        if home_ground is not None: hf["ground_msl"] = float(home_ground)
-        home.dataProvider().addFeature(hf); home.updateExtents()
-        project.addMapLayer(home, False); group.addLayer(home); self.generated_layers.append(home.id())
+        layers = build_mission_layers(
+            self.segments, self.waypoints, self.home_metric, home_ground, to_project, project_crs
+        )
+        for layer in layers:
+            project.addMapLayer(layer, False)
+            group.addLayer(layer)
+            self.generated_layers.append(layer.id())
 
         self.canvas.refresh()
 
@@ -414,13 +362,7 @@ class GeoFlyDock(QDockWidget):
 
             wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
             to_wgs = QgsCoordinateTransform(self.metric_crs, wgs84, QgsProject.instance())
-            data = []
-            for wp in self.waypoints:
-                p = to_wgs.transform(wp["point"])
-                data.append({
-                    "lon": p.x(), "lat": p.y(), "execute_h": float(wp["execute_h"]),
-                    "photo": bool(wp.get("photo")),
-                })
+            data = export_points(self.waypoints, to_wgs)
             outputs = export_kmz(path, data, self.altitude.value(), self.speed.value(), self.gimbal.value(), dji_profile=dji_profile)
             QMessageBox.information(self, "GeoFly", "KMZ created:\n" + "\n".join(outputs))
             self.lbl_status.setText(f"Export complete: {len(outputs)} KMZ file(s).")

@@ -159,6 +159,16 @@ When reporting an issue, please include, where possible:
 - error message;
 - a sample file that reproduces the problem, provided it contains no sensitive data.
 
+## Development
+
+Tests run with the Python bundled in QGIS, because the plugin needs `qgis.core`:
+
+```sh
+./run_tests.sh
+```
+
+The first run installs pytest into `.test-deps/` (ignored by git). Set `QGIS_APP` if QGIS is not at `/Applications/QGIS.app`. `tests/golden/` holds the exact contents of the exported KMZ files; a change that alters them makes the tests fail. If the change is intended, regenerate them with `UPDATE_GOLDEN=1 ./run_tests.sh tests/test_dji_exporter.py`.
+
 ## Licence
 
 GeoFly QGIS is distributed under the **GNU General Public License v2.0**.
