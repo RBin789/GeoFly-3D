@@ -120,6 +120,21 @@ def _hover_action(action_id, hover_s, indent="          "):
 {indent}</wpml:action>'''
 
 
+def _gimbal_runs(waypoints, gimbal_pitch):
+    """Split the route into runs flown at one gimbal pitch: a list of (first index, last index, pitch).
+
+    A waypoint's own "gimbal" wins over the mission's gimbal_pitch.
+    """
+    runs = []
+    for idx, wp in enumerate(waypoints):
+        pitch = int(wp.get("gimbal", gimbal_pitch))
+        if runs and runs[-1][2] == pitch:
+            runs[-1][1] = idx
+        else:
+            runs.append([idx, idx, pitch])
+    return [tuple(run) for run in runs]
+
+
 def _legacy_action_group(idx, photo, first, gimbal_pitch, hover_s=0):
     actions = []
     action_id = 0
@@ -177,8 +192,12 @@ def _legacy_action_group(idx, photo, first, gimbal_pitch, hover_s=0):
 
 def _build_legacy_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, hover_s=0):
     placemarks = []
+    # The gimbal is set (and given time to settle) at the first waypoint of every run.
+    run_starts = {start: pitch for start, _, pitch in _gimbal_runs(waypoints_wgs84, gimbal_pitch)}
     for idx, wp in enumerate(waypoints_wgs84):
-        action_group = _legacy_action_group(idx, bool(wp.get("photo")), idx == 0, gimbal_pitch, hover_s)
+        action_group = _legacy_action_group(
+            idx, bool(wp.get("photo")), idx in run_starts, run_starts.get(idx, gimbal_pitch), hover_s
+        )
         if action_group:
             action_group = "\n" + action_group
         placemarks.append(f'''      <Placemark>
@@ -274,10 +293,10 @@ def _native_gimbal_rotate_group(group_id, wp_index, gimbal_pitch):
         </wpml:actionGroup>'''
 
 
-def _native_gimbal_evenly_group(group_id, last_index, gimbal_pitch):
+def _native_gimbal_evenly_group(group_id, first_index, last_index, gimbal_pitch):
     return f'''        <wpml:actionGroup>
           <wpml:actionGroupId>{group_id}</wpml:actionGroupId>
-          <wpml:actionGroupStartIndex>0</wpml:actionGroupStartIndex>
+          <wpml:actionGroupStartIndex>{first_index}</wpml:actionGroupStartIndex>
           <wpml:actionGroupEndIndex>{last_index}</wpml:actionGroupEndIndex>
           <wpml:actionGroupMode>parallel</wpml:actionGroupMode>
           <wpml:actionTrigger>
@@ -321,25 +340,36 @@ def _native_photo_group(group_id, wp_index, hover_action_id=None, hover_s=0):
 def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, hover_s=0):
     # The skeleton below replicates the pattern observed in the native KMZ files provided by the user.
     # The only additions are the takePhoto actions required for GeoFly mapping.
-    last_index = len(waypoints_wgs84) - 1
+    #
+    # Between runs at different gimbal pitches, the camera turns smoothly over the leg into the
+    # next run (gimbalEvenlyRotate from one waypoint to the next, as DJI Fly writes it). The run
+    # itself then starts with the same pair of gimbal groups as the start of a mission.
+    runs = _gimbal_runs(waypoints_wgs84, gimbal_pitch)
+    run_starts = {start: (last, pitch) for start, last, pitch in runs}
+    turns = {start - 1: pitch for start, _, pitch in runs[1:]}
+    gimbal_groups = 2 * len(runs) + len(turns)
     group_id = 1
     # Action ids must be unique: existing actions reuse their group id, hover actions come after them.
     photo_count = sum(1 for wp in waypoints_wgs84 if wp.get("photo"))
-    hover_action_id = 2 + photo_count + 1
+    hover_action_id = gimbal_groups + photo_count + 1
     placemarks = []
 
     for idx, wp in enumerate(waypoints_wgs84):
         groups = []
-        if idx == 0:
-            groups.append(_native_gimbal_rotate_group(group_id, 0, gimbal_pitch))
+        if idx in run_starts:
+            last, pitch = run_starts[idx]
+            groups.append(_native_gimbal_rotate_group(group_id, idx, pitch))
             group_id += 1
-            groups.append(_native_gimbal_evenly_group(group_id, last_index, gimbal_pitch))
+            groups.append(_native_gimbal_evenly_group(group_id, idx, last, pitch))
             group_id += 1
         if bool(wp.get("photo")):
             groups.append(_native_photo_group(group_id, idx, hover_action_id, hover_s))
             group_id += 1
             if hover_s > 0:
                 hover_action_id += 1
+        if idx in turns:
+            groups.append(_native_gimbal_evenly_group(group_id, idx, idx + 1, turns[idx]))
+            group_id += 1
         action_groups = "\n" + "\n".join(groups) if groups else ""
 
         placemarks.append(f'''      <Placemark>
@@ -365,7 +395,7 @@ def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, ho
         </wpml:waypointTurnParam>
         <wpml:useStraightLine>0</wpml:useStraightLine>{action_groups}
         <wpml:waypointGimbalHeadingParam>
-          <wpml:waypointGimbalPitchAngle>{int(gimbal_pitch)}</wpml:waypointGimbalPitchAngle>
+          <wpml:waypointGimbalPitchAngle>{int(wp.get("gimbal", gimbal_pitch))}</wpml:waypointGimbalPitchAngle>
           <wpml:waypointGimbalYawAngle>0</wpml:waypointGimbalYawAngle>
         </wpml:waypointGimbalHeadingParam>
       </Placemark>''')

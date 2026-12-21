@@ -10,7 +10,9 @@ HOME_LAYER_NAME = "GeoFly - Home"
 
 def build_lines_layer(segments, to_project, project_crs):
     lines = QgsVectorLayer(f"LineString?crs={project_crs.authid()}", LINES_LAYER_NAME, "memory")
-    lines.dataProvider().addAttributes([QgsField("grid", QVariant.Int), QgsField("row", QVariant.Int)])
+    lines.dataProvider().addAttributes([
+        QgsField("grid", QVariant.Int), QgsField("row", QVariant.Int), QgsField("pass", QVariant.Int),
+    ])
     lines.updateFields()
     feats = []
     for item in segments:
@@ -20,6 +22,7 @@ def build_lines_layer(segments, to_project, project_crs):
         f.setGeometry(g)
         f["grid"] = item["grid"]
         f["row"] = item["row"]
+        f["pass"] = item.get("pass", 1)
         feats.append(f)
     lines.dataProvider().addFeatures(feats)
     lines.updateExtents()
@@ -33,6 +36,7 @@ def build_waypoints_layer(waypoints, to_project, project_crs):
         QgsField("grid", QVariant.Int), QgsField("ground_msl", QVariant.Double),
         QgsField("execute_h", QVariant.Double), QgsField("agl_check", QVariant.Double),
         QgsField("clearance", QVariant.Double), QgsField("raised_m", QVariant.Double),
+        QgsField("pass", QVariant.Int), QgsField("gimbal", QVariant.Int),
     ])
     pts.updateFields()
     feats = []
@@ -48,6 +52,9 @@ def build_waypoints_layer(waypoints, to_project, project_crs):
             f["ground_msl"] = float(wp["ground_msl"])
         f["execute_h"] = float(wp["execute_h"])
         f["agl_check"] = float(wp["agl_check"])
+        f["pass"] = wp.get("pass", 1)
+        if wp.get("gimbal") is not None:
+            f["gimbal"] = int(wp["gimbal"])
         for name in ("clearance", "raised_m"):  # only set by the obstacle check
             if wp.get(name) is not None:
                 f[name] = float(wp[name])

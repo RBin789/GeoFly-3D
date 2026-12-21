@@ -52,12 +52,23 @@ def count_turns(waypoints, angle_deg=TURN_ANGLE_DEG):
     return turns
 
 
+def _height_delay(a, b, speed_ms, p):
+    """Extra seconds on a leg because its height change takes longer than its distance."""
+    rise = float(b.get("execute_h", 0.0)) - float(a.get("execute_h", 0.0))
+    vertical = rise / p["climb_ms"] if rise > 0 else -rise / p["descent_ms"]
+    return max(0.0, vertical - _dist(_xy(a), _xy(b)) / max(0.1, speed_ms))
+
+
 def route_seconds(waypoints, speed_ms, hover_s=0, params=None):
-    """Time to fly the waypoints themselves, from the first to the last."""
+    """Time to fly the waypoints themselves, from the first to the last.
+
+    A leg that climbs or descends steeply takes as long as its height change does.
+    """
     p = dict(FLIGHT_TIME_DEFAULTS, **(params or {}))
     photos = sum(1 for wp in waypoints if wp.get("photo"))
     return (
         path_distance_m(waypoints) / max(0.1, speed_ms)
+        + sum(_height_delay(a, b, speed_ms, p) for a, b in zip(waypoints, waypoints[1:]))
         + photos * max(0, hover_s)
         + count_turns(waypoints) * p["turn_s"]
     )

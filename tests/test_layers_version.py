@@ -38,11 +38,11 @@ def test_build_mission_layers(utm_crs, project_epsg):
         assert layer.isValid()
         assert layer.crs() == project_crs
 
-    assert [f.name() for f in lines.fields()] == ["grid", "row"]
+    assert [f.name() for f in lines.fields()] == ["grid", "row", "pass"]
     assert [(f["grid"], f["row"]) for f in lines.getFeatures()] == [(1, 0), (2, 1)]
 
     assert [f.name() for f in pts.fields()] == ["id", "type", "photo", "grid", "ground_msl", "execute_h", "agl_check",
-                                                "clearance", "raised_m"]
+                                                "clearance", "raised_m", "pass", "gimbal"]
     feats = list(pts.getFeatures())
     assert [f["id"] for f in feats] == [0, 1]
     assert [f["type"] for f in feats] == ["NAV", "PHOTO"]
