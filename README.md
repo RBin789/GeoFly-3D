@@ -1,176 +1,173 @@
 # GeoFly QGIS
 
-> **English summary:** QGIS plugin for photogrammetric UAV flight planning with selected-polygon grids, camera/GSD calculations, optional DEM/DTM terrain following, waypoint layers and DJI Fly KMZ export for enabled/validated profiles. For DJI Fly, create a placeholder waypoint mission first and replace its KMZ with the GeoFly export while keeping the exact original filename.
+**GeoFly QGIS** is a plugin for planning photogrammetric missions directly in QGIS.
 
-**GeoFly QGIS** é um complemento para planejamento de missões fotogramétricas diretamente no QGIS.
+It generates flight lines and waypoints from a selected polygon, calculates photogrammetric parameters for each camera profile, can follow the terrain using a DEM/DTM loaded in the project, and exports missions as **DJI Fly-compatible KMZ** files for the enabled export profiles.
 
-Ele gera linhas de voo e waypoints a partir de um polígono selecionado, calcula parâmetros fotogramétricos por perfil de câmera, pode acompanhar o relevo usando um MDE/MDT carregado no projeto e exporta missões em **KMZ compatível com DJI Fly** para os perfis de exportação habilitados.
+## Native DJI Fly profiles
 
-## Perfis DJI Fly nativos
+Since v1.2.1, GeoFly QGIS includes a dedicated exporter based on KMZ files produced by DJI Fly itself for the **DJI Mini 5 Pro**, **DJI Mini 3 Pro**, **DJI Lito X1** and **DJI Lito 1**. These models use `wpmz/template.kml` and `wpmz/waylines.wpml`, the `http://www.uav.com/wpmz/1.0.2` namespace and `droneEnumValue=68`.
 
-A partir da v1.2.1, o GeoFly QGIS possui um exportador específico baseado em arquivos KMZ produzidos pelo próprio DJI Fly para **DJI Mini 5 Pro**, **DJI Mini 3 Pro**, **DJI Lito X1** e **DJI Lito 1**. Esses modelos usam `wpmz/template.kml` e `wpmz/waylines.wpml`, namespace `http://www.uav.com/wpmz/1.0.2` e `droneEnumValue=68`.
-
-O perfil do **DJI Mini 4 Pro não foi alterado**, pois já foi validado em campo no GeoFly. Os novos perfis devem ser testados primeiro em missão curta e área aberta.
+The **DJI Mini 4 Pro profile has not been changed**, as it has already been field-validated with GeoFly. The new profiles should first be tested with a short mission in an open area.
 
 
-## Autor
+## Author
 
 **Pítolas Armini B. da Silva**  
-Contato: **arminipitolas@gmail.com**
+Contact: **arminipitolas@gmail.com**
 
-## Principais recursos
+## Main features
 
-- Planejamento a partir de **uma feição poligonal selecionada** no QGIS.
-- Definição do **Home Point** no mapa ou pelo centroide.
-- Configuração de:
-  - altitude de voo AGL;
-  - sobreposição frontal;
-  - sobreposição lateral;
-  - direção das linhas de voo;
-  - velocidade;
-  - inclinação do gimbal.
-- Voo simples ou **voo cruzado (+90°)**.
-- Cálculo de **pegada da câmera, espaçamento entre linhas, espaçamento entre fotos e GSD estimado**.
-- Perfis disponíveis no seletor:
+- Planning from **a single selected polygon feature** in QGIS.
+- **Home Point** set on the map or at the centroid.
+- Configurable:
+  - AGL flight altitude;
+  - front overlap;
+  - side overlap;
+  - flight line direction;
+  - speed;
+  - gimbal pitch.
+- Single-grid or **cross-grid (+90°)** flight.
+- Calculation of **camera footprint, line spacing, photo spacing and estimated GSD**.
+- Profiles available in the selector:
   - DJI Mini 5 Pro — 12 MP / 50 MP;
   - DJI Mini 4 Pro — 12 MP / 48 MP;
   - DJI Mini 3 Pro — 12 MP / 48 MP;
   - DJI Lito X1 — 12 MP / 48 MP.
-- Acompanhamento de terreno usando **qualquer raster MDE/MDT carregado no QGIS**.
-- Criação de camadas temporárias no grupo **GeoFly**:
-  - Linhas de voo;
+- Terrain following using **any DEM/DTM raster loaded in QGIS**.
+- Temporary layers created in the **GeoFly** group:
+  - Flight lines;
   - Waypoints;
   - Home.
-- Waypoints com atributos de conferência de relevo, incluindo `ground_msl`, `execute_h` e `agl_check`.
-- Divisão automática de missões DJI quando necessário pelo limite de waypoints configurado no plugin.
-- Exportação de **KMZ DJI Fly** para os perfis de exportação habilitados.
+- Waypoints with terrain-check attributes, including `ground_msl`, `execute_h` and `agl_check`.
+- Automatic splitting of DJI missions when needed, based on the waypoint limit configured in the plugin.
+- **DJI Fly KMZ** export for the enabled export profiles.
 
-## Acompanhamento de relevo
+## Terrain following
 
-Quando a opção de acompanhamento de terreno está ativada, o GeoFly consulta a elevação do raster no Home Point e em cada waypoint.
+When terrain following is enabled, GeoFly samples the raster elevation at the Home Point and at each waypoint.
 
-Para missões DJI em modo `relativeToStartPoint`, a altura de execução é calculada por:
+For DJI missions in `relativeToStartPoint` mode, the execution height is calculated as:
 
 ```text
-executeHeight = AGL_alvo + (cota_terreno_waypoint - cota_terreno_home)
+executeHeight = target_AGL + (waypoint_ground_elevation - home_ground_elevation)
 ```
 
-O campo `agl_check` permite verificar se a altura resultante permanece coerente com a AGL planejada.
+The `agl_check` field lets you verify that the resulting height stays consistent with the planned AGL.
 
-> **Atenção:** um MDT/DTM representa o terreno, enquanto um MDS/DSM pode incluir edificações e vegetação. O piloto é responsável por escolher a superfície adequada e verificar obstáculos reais.
+> **Warning:** a DTM represents the bare terrain, whereas a DSM may include buildings and vegetation. The pilot is responsible for choosing the appropriate surface and checking for real obstacles.
 
-## Instalação pelo arquivo ZIP
+## Installing from the ZIP file
 
-1. Abra o QGIS.
-2. Vá em **Complementos → Gerenciar e Instalar Complementos**.
-3. Abra **Instalar a partir de ZIP**.
-4. Selecione o arquivo de distribuição do GeoFly QGIS.
-5. Confirme a instalação e ative **GeoFly QGIS**.
+1. Open QGIS.
+2. Go to **Plugins → Manage and Install Plugins**.
+3. Open **Install from ZIP**.
+4. Select the GeoFly QGIS distribution file.
+5. Confirm the installation and enable **GeoFly QGIS**.
 
-Após a publicação no repositório oficial do QGIS, o complemento poderá ser instalado diretamente pela guia **Todos** do Gerenciador de Complementos.
+Once published in the official QGIS repository, the plugin can be installed directly from the **All** tab of the Plugin Manager.
 
-## Fluxo básico de uso
+## Basic workflow
 
-1. Carregue ou crie uma camada poligonal.
-2. Selecione **uma única feição** correspondente à área da missão.
-3. Abra o painel **GeoFly QGIS**.
-4. Clique em **Usar polígono selecionado**.
-5. Defina o Home Point.
-6. Escolha o drone e o modo de câmera.
-7. Ajuste altitude, overlaps, direção, velocidade e gimbal.
-8. Se necessário, ative **Manter AGL constante usando raster** e escolha o MDE/MDT.
-9. Clique em **Gerar missão**.
-10. Confira as linhas, os waypoints, as altitudes e os atributos gerados.
-11. Clique em **Exportar KMZ DJI** quando a exportação estiver habilitada para o perfil selecionado.
+1. Load or create a polygon layer.
+2. Select **a single feature** covering the mission area.
+3. Open the **GeoFly QGIS** panel.
+4. Click **Use selected polygon**.
+5. Set the Home Point.
+6. Choose the drone and camera mode.
+7. Adjust altitude, overlaps, direction, speed and gimbal.
+8. If needed, enable **Keep constant AGL using raster** and choose the DEM/DTM.
+9. Click **Generate mission**.
+10. Check the generated lines, waypoints, altitudes and attributes.
+11. Click **Export DJI KMZ** when export is enabled for the selected profile.
 
-# IMPORTANTE — como usar o KMZ exportado no DJI Fly
+# IMPORTANT — how to use the exported KMZ in DJI Fly
 
-O **DJI Fly não possui um botão genérico de importação de missões KMZ**. Portanto, após exportar a missão no GeoFly QGIS, é necessário **substituir o KMZ de uma missão criada previamente no próprio DJI Fly**.
+**DJI Fly has no generic button for importing KMZ missions.** So, after exporting the mission from GeoFly QGIS, you need to **replace the KMZ of a mission previously created in DJI Fly itself**.
 
-## Procedimento recomendado
+## Recommended procedure
 
-1. No **DJI Fly**, crie uma missão de waypoints simples, com pelo menos dois pontos, e **salve-a**. Essa missão funciona como um espaço reservado (*placeholder*).
-2. Feche completamente o DJI Fly antes de substituir o arquivo.
-3. Faça uma cópia de segurança do KMZ original dessa missão.
-4. Localize o arquivo `.kmz` correspondente à missão salva.
-5. Renomeie o KMZ exportado pelo GeoFly para **exatamente o mesmo nome do KMZ original**.
-6. Substitua o KMZ original pelo arquivo exportado pelo GeoFly, mantendo a mesma pasta e o mesmo nome.
-7. Abra novamente o DJI Fly.
-8. Abra a missão substituída e **revise toda a rota, altitudes, waypoints, ações de câmera e Home Point antes de executar o voo**.
+1. In **DJI Fly**, create a simple waypoint mission with at least two points and **save it**. This mission acts as a *placeholder*.
+2. Fully close DJI Fly before replacing the file.
+3. Make a backup copy of that mission's original KMZ.
+4. Locate the `.kmz` file for the saved mission.
+5. Rename the KMZ exported by GeoFly to **exactly the same name as the original KMZ**.
+6. Replace the original KMZ with the file exported by GeoFly, keeping the same folder and the same name.
+7. Reopen DJI Fly.
+8. Open the replaced mission and **review the whole route, altitudes, waypoints, camera actions and Home Point before flying**.
 
-### DJI RC / RC 2 e dispositivos Android
+### DJI RC / RC 2 and Android devices
 
-Em controladores/dispositivos Android, as missões costumam ficar em uma estrutura semelhante a:
+On Android controllers/devices, missions are usually stored in a structure similar to:
 
 ```text
 Android/data/dji.go.v5/files/waypoint/<UUID>/<UUID>.kmz
 ```
 
-O caminho pode variar conforme versão do DJI Fly, controlador e sistema operacional. Em versões recentes do Android, pode ser necessário conectar o controlador a um computador para acessar `Android/data`.
+The path may vary with the DJI Fly version, controller and operating system. On recent Android versions you may need to connect the controller to a computer to access `Android/data`.
 
 ### iPhone / iPad
 
-Em dispositivos iOS, a missão pode ser encontrada na área de arquivos do DJI Fly, normalmente em uma estrutura semelhante a:
+On iOS devices, the mission can be found in the DJI Fly files area, usually in a structure similar to:
 
 ```text
 DJI Fly/wayline_mission/<UUID>/<UUID>.kmz
 ```
 
-> **Regra essencial:** o arquivo exportado pelo GeoFly deve assumir **o mesmo nome do KMZ que foi criado pelo DJI Fly** e substituir esse arquivo dentro da mesma pasta da missão.
+> **Essential rule:** the file exported by GeoFly must take **the same name as the KMZ created by DJI Fly** and replace that file inside the same mission folder.
 
-## Compatibilidade de exportação
+## Export compatibility
 
-A geração e execução de KMZ do plugin foi **validada em campo com DJI Mini 4 Pro / DJI Fly** durante o desenvolvimento do GeoFly QGIS.
+The plugin's KMZ generation and execution was **field-validated with the DJI Mini 4 Pro / DJI Fly** during the development of GeoFly QGIS.
 
-Os demais perfis de drones/câmeras podem estar disponíveis para **planejamento fotogramétrico**, mas a exportação pode permanecer bloqueada quando ainda não houver validação específica do modelo.
+Other drone/camera profiles may be available for **photogrammetric planning**, while export may remain blocked until the specific model has been validated.
 
-## Segurança e responsabilidade
+## Safety and responsibility
 
-O GeoFly QGIS é uma ferramenta de planejamento. Antes de qualquer voo real:
+GeoFly QGIS is a planning tool. Before any real flight:
 
-- confira visualmente toda a missão no QGIS e no DJI Fly;
-- confira Home Point, altitude, sentido das linhas e retorno;
-- verifique obstáculos, edificações, árvores, cabos, torres e demais riscos;
-- valide se o raster usado representa adequadamente o terreno/superfície;
-- confirme autonomia de bateria e limites operacionais do equipamento;
-- observe a legislação aeronáutica e as regras aplicáveis à operação;
-- faça testes controlados antes de utilizar novas configurações em áreas complexas.
+- visually check the whole mission in QGIS and in DJI Fly;
+- check the Home Point, altitude, line direction and return-to-home;
+- check for obstacles, buildings, trees, cables, towers and other hazards;
+- confirm that the raster used adequately represents the terrain/surface;
+- confirm battery endurance and the equipment's operating limits;
+- follow aviation law and the rules that apply to the operation;
+- run controlled tests before using new settings in complex areas.
 
-O autor e o projeto GeoFly não são afiliados nem endossados pela DJI.
+The author and the GeoFly project are not affiliated with or endorsed by DJI.
 
-## Requisitos
+## Requirements
 
-- QGIS **3.34 ou superior** dentro da série QGIS 3.x suportada pelo plugin.
-- Python/PyQGIS fornecido pelo próprio QGIS.
-- Para acompanhamento de terreno: raster MDE/MDT carregado no projeto.
+- QGIS **3.34 or later**, within the QGIS 3.x series supported by the plugin.
+- Python/PyQGIS as shipped with QGIS.
+- For terrain following: a DEM/DTM raster loaded in the project.
 
-## Relatar problemas
+## Reporting issues
 
-Erros, sugestões e pedidos de melhoria podem ser registrados em:
+Bugs, suggestions and feature requests can be filed at:
 
 **https://github.com/pitolas/GeoFly-QGIS/issues**
 
-Ao relatar um problema, informe, quando possível:
+When reporting an issue, please include, where possible:
 
-- versão do QGIS;
-- versão do GeoFly QGIS;
-- sistema operacional;
-- modelo do drone;
-- modo de câmera;
-- parâmetros da missão;
-- mensagem de erro;
-- um arquivo de exemplo que reproduza o problema, desde que não contenha dados sensíveis.
+- QGIS version;
+- GeoFly QGIS version;
+- operating system;
+- drone model;
+- camera mode;
+- mission parameters;
+- error message;
+- a sample file that reproduces the problem, provided it contains no sensitive data.
 
-## Licença
+## Licence
 
-GeoFly QGIS é distribuído sob a licença **GNU General Public License v2.0**.
+GeoFly QGIS is distributed under the **GNU General Public License v2.0**.
 
-## Perfis de exportação DJI Fly
+## DJI Fly export profiles
 
-- **DJI Mini 4 Pro:** perfil validado em campo no GeoFly QGIS.
-- **DJI Mini 5 Pro:** exportação DJI Fly baseada em KMZ nativo do respectivo modelo.
-- **DJI Lito X1:** exportação DJI Fly baseada em KMZ nativo do respectivo modelo.
-- **DJI Mini 3 Pro:** formato nativo DJI Fly confirmado por KMZ de referência; execução GeoFly ainda deve ser validada com missão curta antes do uso operacional.
+- **DJI Mini 4 Pro:** field-validated profile in GeoFly QGIS.
+- **DJI Mini 5 Pro:** DJI Fly export based on a native KMZ from that model.
+- **DJI Lito X1:** DJI Fly export based on a native KMZ from that model.
+- **DJI Mini 3 Pro:** native DJI Fly format confirmed by a reference KMZ; GeoFly execution should still be validated with a short mission before operational use.
 
-Os perfis experimentais exibem um aviso de confirmação antes de gerar o KMZ. O perfil do Mini 4 Pro não foi alterado.
-
+Experimental profiles show a confirmation warning before generating the KMZ. The Mini 4 Pro profile has not been changed.
