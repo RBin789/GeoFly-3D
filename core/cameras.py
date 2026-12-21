@@ -16,7 +16,7 @@ CAMERA_PROFILES = {
         "image_h_px": 3072,
         "export_family": "djifly_native",
         "dji_profile": "mini5pro",
-        "note": "1-inch CMOS, modo 12 MP, FOV 84° — formato KMZ nativo DJI Fly confirmado",
+        "note": "1-inch CMOS, 12 MP mode, FOV 84° — native DJI Fly KMZ format confirmed",
     },
     "mini5pro_50": {
         "drone": "DJI Mini 5 Pro",
@@ -28,7 +28,7 @@ CAMERA_PROFILES = {
         "image_h_px": 6144,
         "export_family": "djifly_native",
         "dji_profile": "mini5pro",
-        "note": "1-inch CMOS, modo 50 MP, FOV 84° — formato KMZ nativo DJI Fly confirmado",
+        "note": "1-inch CMOS, 50 MP mode, FOV 84° — native DJI Fly KMZ format confirmed",
     },
     "litox1_12": {
         "drone": "DJI Lito X1",
@@ -40,7 +40,7 @@ CAMERA_PROFILES = {
         "image_h_px": 3024,
         "export_family": "djifly_native",
         "dji_profile": "litox1",
-        "note": "1/1.3\" CMOS, modo 12 MP, equivalente 24 mm — formato KMZ nativo DJI Fly confirmado",
+        "note": "1/1.3\" CMOS, 12 MP mode, 24 mm equivalent — native DJI Fly KMZ format confirmed",
     },
     "litox1_48": {
         "drone": "DJI Lito X1",
@@ -52,7 +52,7 @@ CAMERA_PROFILES = {
         "image_h_px": 6048,
         "export_family": "djifly_native",
         "dji_profile": "litox1",
-        "note": "1/1.3\" CMOS, modo 48 MP, equivalente 24 mm — formato KMZ nativo DJI Fly confirmado",
+        "note": "1/1.3\" CMOS, 48 MP mode, 24 mm equivalent — native DJI Fly KMZ format confirmed",
     },
     "lito1_12": {
         "drone": "DJI Lito 1",
@@ -64,7 +64,7 @@ CAMERA_PROFILES = {
         "image_h_px": 3000,
         "export_family": "djifly_native",
         "dji_profile": "lito1",
-        "note": "1/2\" CMOS, modo 12 MP, equivalente 26,2 mm — formato KMZ nativo DJI Fly confirmado",
+        "note": "1/2\" CMOS, 12 MP mode, 26.2 mm equivalent — native DJI Fly KMZ format confirmed",
     },
     "lito1_48": {
         "drone": "DJI Lito 1",
@@ -76,7 +76,7 @@ CAMERA_PROFILES = {
         "image_h_px": 6000,
         "export_family": "djifly_native",
         "dji_profile": "lito1",
-        "note": "1/2\" CMOS, modo 48 MP, equivalente 26,2 mm — formato KMZ nativo DJI Fly confirmado",
+        "note": "1/2\" CMOS, 48 MP mode, 26.2 mm equivalent — native DJI Fly KMZ format confirmed",
     },
     "mini4pro_12": {
         "drone": "DJI Mini 4 Pro",
@@ -88,7 +88,7 @@ CAMERA_PROFILES = {
         "image_h_px": 3024,
         "export_family": "mini4pro_djifly",
         "dji_profile": "mini4pro",
-        "note": "1/1.3\" CMOS, modo 12 MP — exportação DJI Fly validada em campo",
+        "note": "1/1.3\" CMOS, 12 MP mode — DJI Fly export field-validated",
     },
     "mini4pro_48": {
         "drone": "DJI Mini 4 Pro",
@@ -100,7 +100,7 @@ CAMERA_PROFILES = {
         "image_h_px": 6048,
         "export_family": "mini4pro_djifly",
         "dji_profile": "mini4pro",
-        "note": "1/1.3\" CMOS, modo 48 MP — exportação DJI Fly validada em campo",
+        "note": "1/1.3\" CMOS, 48 MP mode — DJI Fly export field-validated",
     },
     "mini3pro_12": {
         "drone": "DJI Mini 3 Pro",
@@ -112,7 +112,7 @@ CAMERA_PROFILES = {
         "image_h_px": 3024,
         "export_family": "djifly_native",
         "dji_profile": "mini3pro",
-        "note": "1/1.3\" CMOS, modo 12 MP — formato KMZ nativo DJI Fly confirmado",
+        "note": "1/1.3\" CMOS, 12 MP mode — native DJI Fly KMZ format confirmed",
     },
     "mini3pro_48": {
         "drone": "DJI Mini 3 Pro",
@@ -124,7 +124,7 @@ CAMERA_PROFILES = {
         "image_h_px": 6048,
         "export_family": "djifly_native",
         "dji_profile": "mini3pro",
-        "note": "1/1.3\" CMOS, modo 48 MP — formato KMZ nativo DJI Fly confirmado",
+        "note": "1/1.3\" CMOS, 48 MP mode — native DJI Fly KMZ format confirmed",
     },
     "mavic3e_20": {
         "drone": "DJI Mavic 3 Enterprise",
@@ -135,7 +135,7 @@ CAMERA_PROFILES = {
         "image_w_px": 5280,
         "image_h_px": 3956,
         "export_family": "planning_only",
-        "note": "4/3 CMOS, câmera wide, obturador mecânico",
+        "note": "4/3 CMOS, wide camera, mechanical shutter",
     },
     "matrice4e_20": {
         "drone": "DJI Matrice 4E",
@@ -146,7 +146,7 @@ CAMERA_PROFILES = {
         "image_w_px": 5280,
         "image_h_px": 3956,
         "export_family": "planning_only",
-        "note": "4/3 CMOS, câmera wide, obturador mecânico",
+        "note": "4/3 CMOS, wide camera, mechanical shutter",
     },
 }
 
@@ -171,9 +171,9 @@ def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, prof
     image_h_px = int(profile["image_h_px"])
 
     if focal_mm <= 0 or sensor_w_mm <= 0 or sensor_h_mm <= 0:
-        raise ValueError("Parâmetros físicos da câmera são inválidos.")
+        raise ValueError("Invalid physical camera parameters.")
     if image_w_px <= 0 or image_h_px <= 0:
-        raise ValueError("Resolução da câmera é inválida.")
+        raise ValueError("Invalid camera resolution.")
 
     footprint_cross = altitude_agl_m * sensor_w_mm / focal_mm
     footprint_along = altitude_agl_m * sensor_h_mm / focal_mm

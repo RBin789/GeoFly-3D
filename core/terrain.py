@@ -3,25 +3,25 @@ from qgis.core import Qgis, QgsCoordinateTransform, QgsPointXY, QgsProject
 
 def sample_raster(raster_layer, point, point_crs):
     if raster_layer is None or not raster_layer.isValid():
-        raise ValueError("Raster de relevo inválido.")
+        raise ValueError("Invalid elevation raster.")
     pt = QgsPointXY(point)
     if point_crs != raster_layer.crs():
         pt = QgsCoordinateTransform(point_crs, raster_layer.crs(), QgsProject.instance()).transform(pt)
     result = raster_layer.dataProvider().identify(pt, Qgis.RasterIdentifyFormat.Value)
     if not result.isValid():
-        raise ValueError("Não foi possível obter a cota do raster neste ponto.")
+        raise ValueError("Could not read the raster elevation at this point.")
     values = result.results()
     if not values:
-        raise ValueError("Raster sem valor no ponto consultado.")
+        raise ValueError("Raster has no value at the queried point.")
     value = values.get(1)
     if value is None:
         value = next(iter(values.values()), None)
     if value is None:
-        raise ValueError("Raster sem valor válido no ponto consultado.")
+        raise ValueError("Raster has no valid value at the queried point.")
     try:
         value = float(value)
     except Exception as exc:
-        raise ValueError("Valor de elevação inválido no raster.") from exc
+        raise ValueError("Invalid elevation value in the raster.") from exc
     return value
 
 
@@ -32,10 +32,10 @@ def apply_terrain(waypoints, raster_layer, metric_crs, home_point_metric, target
         execute_h = float(target_agl_m) + (ground - home_ground)
         agl_check = (home_ground + execute_h) - ground
         if execute_h < 2.0:
-            raise ValueError(f"Altura relativa DJI abaixo de 2 m no waypoint: {execute_h:.2f} m")
+            raise ValueError(f"DJI relative height below 2 m at waypoint: {execute_h:.2f} m")
         if abs(agl_check - target_agl_m) > tolerance_m:
             raise ValueError(
-                f"Falha de validação AGL: alvo={target_agl_m:.2f} m, calculado={agl_check:.2f} m"
+                f"AGL validation failed: target={target_agl_m:.2f} m, computed={agl_check:.2f} m"
             )
         wp["ground_msl"] = ground
         wp["execute_h"] = execute_h

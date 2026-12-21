@@ -1,3 +1,4 @@
+import configparser
 import math
 import os
 
@@ -46,6 +47,16 @@ from .core.terrain import apply_constant_height, apply_terrain
 from .core.dji_exporter import export_kmz
 
 
+def plugin_version():
+    """Return the plugin version from metadata.txt, or an empty string if unavailable."""
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(os.path.join(os.path.dirname(__file__), "metadata.txt"), encoding="utf-8")
+        return parser.get("general", "version", fallback="").strip()
+    except configparser.Error:
+        return ""
+
+
 class GeoFlyDock(QDockWidget):
     def __init__(self, iface, parent=None):
         super().__init__("GeoFly QGIS", parent)
@@ -69,17 +80,19 @@ class GeoFlyDock(QDockWidget):
         root = QWidget()
         lay = QVBoxLayout(root)
 
-        intro = QLabel("v1.1.0 — polígono selecionado → malha → relevo → KMZ DJI")
+        version = plugin_version()
+        prefix = f"v{version} — " if version else ""
+        intro = QLabel(f"{prefix}selected polygon → grid → terrain → DJI KMZ")
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
-        area_box = QGroupBox("1. Área e Home")
+        area_box = QGroupBox("1. Area and Home")
         area_lay = QGridLayout(area_box)
-        self.lbl_area = QLabel("Nenhum polígono carregado")
-        self.btn_area = QPushButton("Usar polígono selecionado")
-        self.btn_home = QPushButton("Definir Home no mapa")
-        self.btn_home_centroid = QPushButton("Home = centroide")
-        self.lbl_home = QLabel("Home: não definido")
+        self.lbl_area = QLabel("No polygon loaded")
+        self.btn_area = QPushButton("Use selected polygon")
+        self.btn_home = QPushButton("Set Home on map")
+        self.btn_home_centroid = QPushButton("Home = centroid")
+        self.lbl_home = QLabel("Home: not set")
         area_lay.addWidget(self.btn_area, 0, 0, 1, 2)
         area_lay.addWidget(self.lbl_area, 1, 0, 1, 2)
         area_lay.addWidget(self.btn_home, 2, 0)
@@ -87,7 +100,7 @@ class GeoFlyDock(QDockWidget):
         area_lay.addWidget(self.lbl_home, 3, 0, 1, 2)
         lay.addWidget(area_box)
 
-        param_box = QGroupBox("2. Drone, câmera e parâmetros de voo")
+        param_box = QGroupBox("2. Drone, camera and flight parameters")
         form = QFormLayout(param_box)
         self.drone = QComboBox()
         for drone_name in DRONE_MODES.keys():
@@ -101,26 +114,26 @@ class GeoFlyDock(QDockWidget):
         self.angle = QDoubleSpinBox(); self.angle.setRange(0, 359.9); self.angle.setValue(0); self.angle.setSuffix("°")
         self.speed = QDoubleSpinBox(); self.speed.setRange(1, 15); self.speed.setValue(6); self.speed.setSuffix(" m/s")
         self.gimbal = QSpinBox(); self.gimbal.setRange(-90, 60); self.gimbal.setValue(-90); self.gimbal.setSuffix("°")
-        self.cross = QCheckBox("Voo cruzado (+90°)")
+        self.cross = QCheckBox("Cross-grid flight (+90°)")
         form.addRow("Drone:", self.drone)
-        form.addRow("Câmera / resolução:", self.camera_mode)
+        form.addRow("Camera / resolution:", self.camera_mode)
         form.addRow("", self.lbl_camera_info)
         form.addRow("Altitude:", self.altitude)
-        form.addRow("Sobreposição frontal:", self.front)
-        form.addRow("Sobreposição lateral:", self.side)
-        form.addRow("Direção (N=0°):", self.angle)
-        form.addRow("Velocidade:", self.speed)
+        form.addRow("Front overlap:", self.front)
+        form.addRow("Side overlap:", self.side)
+        form.addRow("Direction (N=0°):", self.angle)
+        form.addRow("Speed:", self.speed)
         form.addRow("Gimbal:", self.gimbal)
         form.addRow(self.cross)
         lay.addWidget(param_box)
 
-        terrain_box = QGroupBox("3. Acompanhamento de terreno")
+        terrain_box = QGroupBox("3. Terrain following")
         terrain_form = QFormLayout(terrain_box)
-        self.terrain = QCheckBox("Manter AGL constante usando raster")
+        self.terrain = QCheckBox("Keep constant AGL using raster")
         self.dem = QComboBox()
-        self.btn_refresh = QPushButton("Atualizar lista de rasters")
+        self.btn_refresh = QPushButton("Refresh raster list")
         terrain_form.addRow(self.terrain)
-        terrain_form.addRow("MDE/MDT:", self.dem)
+        terrain_form.addRow("DEM/DTM:", self.dem)
         terrain_form.addRow(self.btn_refresh)
         lay.addWidget(terrain_box)
 
@@ -129,14 +142,14 @@ class GeoFlyDock(QDockWidget):
         lay.addWidget(self.lbl_spacing)
 
         buttons = QHBoxLayout()
-        self.btn_generate = QPushButton("Gerar missão")
-        self.btn_export = QPushButton("Exportar KMZ DJI")
+        self.btn_generate = QPushButton("Generate mission")
+        self.btn_export = QPushButton("Export DJI KMZ")
         self.btn_export.setEnabled(False)
         buttons.addWidget(self.btn_generate)
         buttons.addWidget(self.btn_export)
         lay.addLayout(buttons)
 
-        self.lbl_status = QLabel("Pronto.")
+        self.lbl_status = QLabel("Ready.")
         self.lbl_status.setWordWrap(True)
         lay.addWidget(self.lbl_status)
         lay.addStretch(1)
@@ -158,7 +171,7 @@ class GeoFlyDock(QDockWidget):
     def refresh_rasters(self):
         current = self.dem.currentData() if self.dem.count() else None
         self.dem.clear()
-        self.dem.addItem("— selecione —", None)
+        self.dem.addItem("— select —", None)
         for layer in QgsProject.instance().mapLayers().values():
             if isinstance(layer, QgsRasterLayer):
                 self.dem.addItem(layer.name(), layer.id())
@@ -197,27 +210,27 @@ class GeoFlyDock(QDockWidget):
         )
         interval_s = calc["photo_spacing_m"] / max(0.1, self.speed.value())
         self.lbl_spacing.setText(
-            f'{profile["drone"]} — {profile["mode"]}: pegada '
+            f'{profile["drone"]} — {profile["mode"]}: footprint '
             f'{calc["footprint_cross_m"]:.1f} × {calc["footprint_along_m"]:.1f} m | '
-            f'linhas {calc["line_spacing_m"]:.1f} m | fotos {calc["photo_spacing_m"]:.1f} m | '
-            f'GSD geom. {calc["gsd_cm_px"]:.2f} cm/px | Δt foto ~{interval_s:.1f} s'
+            f'lines {calc["line_spacing_m"]:.1f} m | photos {calc["photo_spacing_m"]:.1f} m | '
+            f'geom. GSD {calc["gsd_cm_px"]:.2f} cm/px | photo Δt ~{interval_s:.1f} s'
         )
 
     def load_selected_polygon(self):
         layer = self.iface.activeLayer()
         if layer is None or not isinstance(layer, QgsVectorLayer):
-            QMessageBox.warning(self, "GeoFly", "Ative uma camada vetorial de polígonos.")
+            QMessageBox.warning(self, "GeoFly", "Activate a polygon vector layer.")
             return
         if QgsWkbTypes.geometryType(layer.wkbType()) != Qgis.GeometryType.Polygon:
-            QMessageBox.warning(self, "GeoFly", "A camada ativa precisa ser de polígonos.")
+            QMessageBox.warning(self, "GeoFly", "The active layer must be a polygon layer.")
             return
         selected = layer.selectedFeatures()
         if len(selected) != 1:
-            QMessageBox.warning(self, "GeoFly", "Selecione exatamente 1 polígono na camada ativa.")
+            QMessageBox.warning(self, "GeoFly", "Select exactly 1 polygon in the active layer.")
             return
         geom = selected[0].geometry()
         if geom is None or geom.isEmpty():
-            QMessageBox.warning(self, "GeoFly", "A feição selecionada não possui geometria válida.")
+            QMessageBox.warning(self, "GeoFly", "The selected feature has no valid geometry.")
             return
         if not geom.isGeosValid():
             geom = geom.makeValid()
@@ -225,8 +238,8 @@ class GeoFlyDock(QDockWidget):
         self.source_crs = layer.crs()
         self.metric_crs = metric_crs_for_geometry(self.source_geom, self.source_crs)
         self.polygon_metric = transform_geometry(self.source_geom, self.source_crs, self.metric_crs)
-        self.lbl_area.setText(f"{layer.name()} — feição {selected[0].id()} | CRS métrico: {self.metric_crs.authid()}")
-        self.lbl_status.setText("Polígono carregado. Defina o Home e gere a missão.")
+        self.lbl_area.setText(f"{layer.name()} — feature {selected[0].id()} | metric CRS: {self.metric_crs.authid()}")
+        self.lbl_status.setText("Polygon loaded. Set the Home point and generate the mission.")
         if self.home_project is None:
             self.set_home_centroid()
 
@@ -235,7 +248,7 @@ class GeoFlyDock(QDockWidget):
         self._map_tool = QgsMapToolEmitPoint(self.canvas)
         self._map_tool.canvasClicked.connect(self._home_clicked)
         self.canvas.setMapTool(self._map_tool)
-        self.lbl_status.setText("Clique no mapa para definir o ponto de decolagem (Home).")
+        self.lbl_status.setText("Click on the map to set the take-off point (Home).")
 
     def _home_clicked(self, point, button):
         self.home_project = QgsPointXY(point)
@@ -247,11 +260,11 @@ class GeoFlyDock(QDockWidget):
         self._update_home_label()
         if self._previous_map_tool is not None:
             self.canvas.setMapTool(self._previous_map_tool)
-        self.lbl_status.setText("Home definido.")
+        self.lbl_status.setText("Home set.")
 
     def set_home_centroid(self):
         if self.source_geom is None:
-            QMessageBox.information(self, "GeoFly", "Carregue primeiro um polígono selecionado.")
+            QMessageBox.information(self, "GeoFly", "Load a selected polygon first.")
             return
         project_crs = QgsProject.instance().crs()
         c_src = QgsPointXY(self.source_geom.centroid().asPoint())
@@ -261,7 +274,7 @@ class GeoFlyDock(QDockWidget):
 
     def _update_home_label(self):
         if self.home_project is None:
-            self.lbl_home.setText("Home: não definido")
+            self.lbl_home.setText("Home: not set")
         else:
             self.lbl_home.setText(f"Home: X={self.home_project.x():.3f}, Y={self.home_project.y():.3f} ({QgsProject.instance().crs().authid()})")
 
@@ -272,9 +285,9 @@ class GeoFlyDock(QDockWidget):
     def generate(self):
         try:
             if self.polygon_metric is None:
-                raise ValueError("Selecione e carregue um polígono primeiro.")
+                raise ValueError("Select and load a polygon first.")
             if self.home_metric is None:
-                raise ValueError("Defina o ponto Home.")
+                raise ValueError("Set the Home point.")
 
             profile = self._camera_profile()
             calc = spacing_for_camera(self.altitude.value(), self.front.value(), self.side.value(), profile)
@@ -296,7 +309,7 @@ class GeoFlyDock(QDockWidget):
             if self.terrain.isChecked():
                 dem = self._selected_dem()
                 if dem is None:
-                    raise ValueError("Selecione um raster MDE/MDT para acompanhar o terreno.")
+                    raise ValueError("Select a DEM/DTM raster for terrain following.")
                 home_ground = apply_terrain(waypoints, dem, self.metric_crs, self.home_metric, self.altitude.value())
             else:
                 home_ground = None
@@ -312,14 +325,14 @@ class GeoFlyDock(QDockWidget):
             parts = math.ceil(len(waypoints) / 200.0)
             terrain_txt = f" | Home MSL {home_ground:.1f} m" if home_ground is not None else ""
             self.lbl_status.setText(
-                f'{profile["drone"]} / {profile["mode"]} | Missão: {len(waypoints)} waypoints | '
-                f'{photos} fotos | {dist/1000:.2f} km | ~{mins:.1f} min | {parts} KMZ | '
+                f'{profile["drone"]} / {profile["mode"]} | Mission: {len(waypoints)} waypoints | '
+                f'{photos} photos | {dist/1000:.2f} km | ~{mins:.1f} min | {parts} KMZ | '
                 f'GSD {calc["gsd_cm_px"]:.2f} cm/px{terrain_txt}'
             )
             self.btn_export.setEnabled(True)
         except Exception as exc:
-            QMessageBox.critical(self, "GeoFly — erro", str(exc))
-            self.lbl_status.setText(f"Erro: {exc}")
+            QMessageBox.critical(self, "GeoFly — error", str(exc))
+            self.lbl_status.setText(f"Error: {exc}")
 
     def _remove_old_layers(self):
         project = QgsProject.instance()
@@ -339,7 +352,7 @@ class GeoFlyDock(QDockWidget):
             group = project.layerTreeRoot().addGroup("GeoFly")
 
         # Flight lines
-        lines = QgsVectorLayer(f"LineString?crs={project_crs.authid()}", "GeoFly - Linhas de voo", "memory")
+        lines = QgsVectorLayer(f"LineString?crs={project_crs.authid()}", "GeoFly - Flight lines", "memory")
         lines.dataProvider().addAttributes([QgsField("grid", QVariant.Int), QgsField("row", QVariant.Int)])
         lines.updateFields()
         feats = []
@@ -353,7 +366,7 @@ class GeoFlyDock(QDockWidget):
         # Waypoints
         pts = QgsVectorLayer(f"Point?crs={project_crs.authid()}", "GeoFly - Waypoints", "memory")
         pts.dataProvider().addAttributes([
-            QgsField("id", QVariant.Int), QgsField("tipo", QVariant.String), QgsField("foto", QVariant.Int),
+            QgsField("id", QVariant.Int), QgsField("type", QVariant.String), QgsField("photo", QVariant.Int),
             QgsField("grid", QVariant.Int), QgsField("ground_msl", QVariant.Double),
             QgsField("execute_h", QVariant.Double), QgsField("agl_check", QVariant.Double),
         ])
@@ -361,7 +374,7 @@ class GeoFlyDock(QDockWidget):
         for i, wp in enumerate(self.waypoints):
             p = to_project.transform(wp["point"])
             f = QgsFeature(pts.fields()); f.setGeometry(QgsGeometry.fromPointXY(p))
-            f["id"] = i; f["tipo"] = wp.get("kind", ""); f["foto"] = 1 if wp.get("photo") else 0
+            f["id"] = i; f["type"] = wp.get("kind", ""); f["photo"] = 1 if wp.get("photo") else 0
             f["grid"] = wp.get("grid", 1)
             if wp.get("ground_msl") is not None: f["ground_msl"] = float(wp["ground_msl"])
             f["execute_h"] = float(wp["execute_h"]); f["agl_check"] = float(wp["agl_check"])
@@ -383,17 +396,17 @@ class GeoFlyDock(QDockWidget):
     def export(self):
         try:
             if not self.waypoints:
-                raise ValueError("Gere uma missão antes de exportar.")
+                raise ValueError("Generate a mission before exporting.")
             profile = self._camera_profile()
             dji_profile = profile.get("dji_profile")
             if not dji_profile:
                 QMessageBox.warning(
                     self,
-                    "GeoFly — exportação indisponível",
-                    f'Não há perfil de exportação DJI Fly configurado para {profile["drone"]}.'
+                    "GeoFly — export unavailable",
+                    f'No DJI Fly export profile is configured for {profile["drone"]}.'
                 )
                 return
-            path, _ = QFileDialog.getSaveFileName(self, "Salvar KMZ DJI", "Missao_GeoFly_QGIS.kmz", "KMZ (*.kmz)")
+            path, _ = QFileDialog.getSaveFileName(self, "Save DJI KMZ", "GeoFly_QGIS_Mission.kmz", "KMZ (*.kmz)")
             if not path:
                 return
             if path.lower().endswith(".kmz"):
@@ -409,7 +422,7 @@ class GeoFlyDock(QDockWidget):
                     "photo": bool(wp.get("photo")),
                 })
             outputs = export_kmz(path, data, self.altitude.value(), self.speed.value(), self.gimbal.value(), dji_profile=dji_profile)
-            QMessageBox.information(self, "GeoFly", "KMZ gerado:\n" + "\n".join(outputs))
-            self.lbl_status.setText(f"Exportação concluída: {len(outputs)} arquivo(s) KMZ.")
+            QMessageBox.information(self, "GeoFly", "KMZ created:\n" + "\n".join(outputs))
+            self.lbl_status.setText(f"Export complete: {len(outputs)} KMZ file(s).")
         except Exception as exc:
-            QMessageBox.critical(self, "GeoFly — erro na exportação", str(exc))
+            QMessageBox.critical(self, "GeoFly — export error", str(exc))
