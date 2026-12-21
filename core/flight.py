@@ -73,9 +73,9 @@ def generate_grid(polygon_metric: QgsGeometry, line_spacing_m: float, photo_spac
     azimuth_deg is clockwise from North.
     """
     if polygon_metric is None or polygon_metric.isEmpty():
-        raise ValueError("Polígono vazio.")
+        raise ValueError("Empty polygon.")
     if line_spacing_m <= 0 or photo_spacing_m <= 0:
-        raise ValueError("Espaçamentos devem ser maiores que zero.")
+        raise ValueError("Spacings must be greater than zero.")
 
     center = QgsPointXY(polygon_metric.centroid().asPoint())
     bb = polygon_metric.boundingBox()
@@ -157,7 +157,7 @@ def generate_grid(polygon_metric: QgsGeometry, line_spacing_m: float, photo_spac
         t += line_spacing_m
 
     if not segments:
-        raise ValueError("Nenhuma linha de voo intersectou o polígono.")
+        raise ValueError("No flight line intersected the polygon.")
     return segments, waypoints
 
 
