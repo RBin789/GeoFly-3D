@@ -46,6 +46,14 @@ from .core.cameras import (
     spacing_for_camera,
 )
 from .core.terrain import apply_constant_height, apply_terrain
+from .core.clearance import (
+    DEFAULT_CLEARANCE_M,
+    SIDE_MARGIN_M,
+    SurfaceRaster,
+    apply_clearance,
+    check_flight_starts,
+    return_height,
+)
 from .core.dji_exporter import export_kmz
 from .core.layers import build_mission_layers
 from .core.flight_time import DEFAULT_RESERVE_PCT, plan_flights, usable_seconds
@@ -72,6 +80,7 @@ class GeoFlyDock(QDockWidget):
         self.generated_layers = []
         self._suggested_speed = None
         self._suggested_hover = None
+        self.obstacle_report = None
         self._build_ui()
         self.refresh_rasters()
 
@@ -159,7 +168,7 @@ class GeoFlyDock(QDockWidget):
         grid.setColumnStretch(3, 1)
         lay.addWidget(param_box)
 
-        terrain_box = QGroupBox("3. Terrain following")
+        terrain_box = QGroupBox("3. Terrain and obstacles")
         terrain_lay = QGridLayout(terrain_box)
         self.terrain = QCheckBox("Keep constant AGL using raster")
         self.dem = QComboBox()
@@ -170,6 +179,18 @@ class GeoFlyDock(QDockWidget):
         terrain_lay.addWidget(QLabel("DEM/DTM:"), 1, 0)
         terrain_lay.addWidget(self.dem, 1, 1)
         terrain_lay.addWidget(self.btn_refresh, 1, 2)
+        self.obstacles = QCheckBox("Clear obstacles by:")
+        self.obstacles.setToolTip(
+            f"Raise the route wherever it passes closer than this to anything in the surface raster, "
+            f"checked along the whole path and {SIDE_MARGIN_M:.0f} m to each side."
+        )
+        self.clearance = QDoubleSpinBox(); self.clearance.setDecimals(1); self.clearance.setRange(3, 100); self.clearance.setValue(DEFAULT_CLEARANCE_M); self.clearance.setSuffix(" m")
+        self.dsm = QComboBox()
+        self.dsm.setToolTip("Surface raster (DSM) that includes roofs and trees. It must also cover Home.")
+        terrain_lay.addWidget(self.obstacles, 2, 0, 1, 2)
+        terrain_lay.addWidget(self.clearance, 2, 2)
+        terrain_lay.addWidget(QLabel("DSM:"), 3, 0)
+        terrain_lay.addWidget(self.dsm, 3, 1, 1, 2)
         terrain_lay.setColumnStretch(1, 1)
         lay.addWidget(terrain_box)
 
@@ -244,16 +265,17 @@ class GeoFlyDock(QDockWidget):
         self._update_usable_label()
 
     def refresh_rasters(self):
-        current = self.dem.currentData() if self.dem.count() else None
-        self.dem.clear()
-        self.dem.addItem("— select —", None)
-        for layer in QgsProject.instance().mapLayers().values():
-            if isinstance(layer, QgsRasterLayer):
-                self.dem.addItem(layer.name(), layer.id())
-        if current:
-            idx = self.dem.findData(current)
-            if idx >= 0:
-                self.dem.setCurrentIndex(idx)
+        for combo in (self.dem, self.dsm):
+            current = combo.currentData() if combo.count() else None
+            combo.clear()
+            combo.addItem("— select —", None)
+            for layer in QgsProject.instance().mapLayers().values():
+                if isinstance(layer, QgsRasterLayer):
+                    combo.addItem(layer.name(), layer.id())
+            if current:
+                idx = combo.findData(current)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
 
     def _refresh_camera_modes(self):
         drone_name = self.drone.currentData() or self.drone.currentText()
@@ -346,9 +368,10 @@ class GeoFlyDock(QDockWidget):
     def _update_usable_label(self):
         self.lbl_usable.setText(f"Plan with up to {self._usable_s() / 60.0:.1f} min per flight.")
 
-    def _plan_flights(self):
+    def _plan_flights(self, waypoints=None):
+        waypoints = self.waypoints if waypoints is None else waypoints
         home = (self.home_metric.x(), self.home_metric.y())
-        return plan_flights(self.waypoints, home, self.speed.value(), self.hover.value(), self._usable_s())
+        return plan_flights(waypoints, home, self.speed.value(), self.hover.value(), self._usable_s())
 
     def _flights_text(self, flights):
         total = sum(f["seconds"] for f in flights) / 60.0
@@ -435,6 +458,64 @@ class GeoFlyDock(QDockWidget):
         layer_id = self.dem.currentData()
         return QgsProject.instance().mapLayer(layer_id) if layer_id else None
 
+    def _apply_obstacles(self, waypoints):
+        """Raise the route over obstacles. Returns the check's results, or None when it is off."""
+        if not self.obstacles.isChecked():
+            return None
+        layer_id = self.dsm.currentData()
+        layer = QgsProject.instance().mapLayer(layer_id) if layer_id else None
+        if layer is None:
+            raise ValueError("Select a DSM raster for the obstacle check.")
+        surface = SurfaceRaster(layer, self.metric_crs)
+        home = (self.home_metric.x(), self.home_metric.y())
+        clearance = self.clearance.value()
+        report = apply_clearance(waypoints, surface, home, clearance)
+        flights = self._plan_flights(waypoints)
+        report["flight_starts"] = [f["start"] for f in flights]
+        report["starts"] = check_flight_starts(waypoints, flights, surface, home, clearance)
+        report["return_height"], report["return_covered"] = return_height(waypoints, surface, home, clearance)
+        return report
+
+    def _obstacle_warnings(self):
+        report = self.obstacle_report
+        if report is None:
+            return []
+        warnings = []
+        if report["home_suspect"]:
+            warnings.append(
+                f'Home is {report["home_step"]:.1f} m above the lowest ground around it. If that is a roof or a tree, '
+                f'the real clearance is that much smaller: set Home to your take-off point on open ground.'
+            )
+        if report["unchecked"] > 0:
+            warnings.append(
+                f'{max(1, round(report["unchecked"] * 100))}% of the route is outside the DSM or in a gap in it, '
+                f'so it is not fully checked for obstacles.'
+            )
+        for start in report["starts"]:
+            warnings.append(
+                f'Flight {start["flight"]}: the way from Home to the first waypoint comes within '
+                f'{start["clearance"]:.1f} m of an obstacle. Move Home, or fly at {start["needed"]:.0f} m or higher.'
+            )
+        return warnings
+
+    def _obstacles_text(self):
+        report = self.obstacle_report
+        if report is None:
+            return ""
+        if report["min_clearance"] is None:
+            text = "\nObstacles: the DSM has no heights along the route."
+        elif report["raised"]:
+            text = (
+                f'\nObstacles: raised {report["raised"]} waypoints by up to {report["max_raise"]:.1f} m; '
+                f'closest pass is now {report["min_clearance"]:.1f} m (was {report["planned_clearance"]:.1f} m). '
+                f'Highest point {report["max_height"]:.0f} m above Home.'
+            )
+        else:
+            text = f'\nObstacles: nothing to raise; closest pass is {report["min_clearance"]:.1f} m.'
+        at_least = "" if report["return_covered"] else " (the DSM does not cover the whole area, so check by eye)"
+        text += f'\nSet DJI Fly\'s return-to-home altitude to at least {report["return_height"]} m{at_least}.'
+        return text + "".join(f"\n⚠ {w}" for w in self._obstacle_warnings())
+
     def generate(self):
         try:
             if self.polygon_metric is None:
@@ -462,7 +543,9 @@ class GeoFlyDock(QDockWidget):
             else:
                 home_ground = None
                 apply_constant_height(waypoints, self.altitude.value())
+            obstacle_report = self._apply_obstacles(waypoints)
 
+            self.obstacle_report = obstacle_report
             self.segments = segments
             self.waypoints = waypoints
             self._create_layers(home_ground)
@@ -474,7 +557,7 @@ class GeoFlyDock(QDockWidget):
             self.lbl_status.setText(
                 f'{profile["drone"]} / {profile["mode"]} | Mission: {len(waypoints)} waypoints | '
                 f'{photos} photos | {dist/1000:.2f} km | GSD {calc["gsd_cm_px"]:.2f} cm/px{terrain_txt}\n'
-                f'{self._flights_text(flights)}{self._mission_timing_text()}'
+                f'{self._flights_text(flights)}{self._mission_timing_text()}{self._obstacles_text()}'
             )
             self.btn_export.setEnabled(True)
         except Exception as exc:
@@ -552,6 +635,22 @@ class GeoFlyDock(QDockWidget):
                     "GeoFly — flight longer than the battery",
                     f'Flight {", ".join(map(str, too_long))} is estimated to take longer than '
                     f'{self._usable_s() / 60.0:.1f} min (battery less reserve).\n\nExport anyway?',
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+            if self.obstacle_report and self.obstacle_report["flight_starts"] != [f["start"] for f in flights]:
+                raise ValueError(
+                    "The settings changed how the mission is split into flights. "
+                    "Generate the mission again so each flight is checked for obstacles."
+                )
+            warnings = self._obstacle_warnings()
+            if warnings:
+                answer = QMessageBox.question(
+                    self,
+                    "GeoFly — obstacle check",
+                    "\n\n".join(warnings) + "\n\nExport anyway?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
                 )

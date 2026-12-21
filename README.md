@@ -36,11 +36,12 @@ Contact: **arminipitolas@gmail.com**
   - DJI Mini 3 Pro — 12 MP / 48 MP;
   - DJI Lito X1 — 12 MP / 48 MP.
 - Terrain following using **any DEM/DTM raster loaded in QGIS**.
+- **Obstacle clearance** using a surface raster (DSM): raises the route over roofs and trees, checked along the whole path.
 - Temporary layers created in the **GeoFly** group:
   - Flight lines;
   - Waypoints;
   - Home.
-- Waypoints with terrain-check attributes, including `ground_msl`, `execute_h` and `agl_check`.
+- Waypoints with terrain-check attributes, including `ground_msl`, `execute_h`, `agl_check`, `clearance` and `raised_m`.
 - **Whole-flight time estimate** (take-off, climb, transit, route, return and landing) and **splitting into battery-sized flights** at the ends of flight lines, also respecting DJI Fly's 200-waypoint limit.
 - **DJI Fly KMZ** export for the enabled export profiles.
 
@@ -57,6 +58,19 @@ executeHeight = target_AGL + (waypoint_ground_elevation - home_ground_elevation)
 The `agl_check` field lets you verify that the resulting height stays consistent with the planned AGL.
 
 > **Warning:** a DTM represents the bare terrain, whereas a DSM may include buildings and vegetation. The pilot is responsible for choosing the appropriate surface and checking for real obstacles.
+
+## Obstacle clearance
+
+Load a **DSM** (a surface raster that includes roofs and trees), choose it in **3. Terrain and obstacles**, tick **Clear obstacles by** and set the clearance (default 10 m). It works with or without terrain following, and is off by default.
+
+- Every leg is checked along its whole length and 3 m to each side, using every raster cell in that strip. Where the route passes too close, the waypoints at both ends of the leg are raised. Nothing is lowered or moved sideways.
+- Heights are measured from the DSM's own height at Home, because DJI heights are relative to the take-off point. The DSM can use any vertical datum in metres, but it must cover Home, and **Home must be your real take-off point, on open ground**.
+- The panel warns, and Export asks first, when part of the route is not covered by the DSM, when Home looks like it is on a roof or tree, or when the way from Home to a flight's first waypoint passes too close to something.
+- It also gives a minimum **return-to-home altitude** to set in DJI Fly. The exported KMZ does not set this.
+
+A DSM can come from an earlier flight processed in WebODM (with `dsm` enabled), from government LiDAR, or from Copernicus GLO-30 (nearly worldwide, but at 30 m per pixel too coarse for single trees or houses).
+
+> **Warning:** a DSM can miss power lines and thin branches, and shows nothing built or grown since it was made. Always look over the site before flying.
 
 ## Photo timing
 

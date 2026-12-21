@@ -239,3 +239,86 @@ def test_large_mission_is_split_and_exported_per_flight(dock, tmp_path, monkeypa
         with zipfile.ZipFile(tmp_path / name) as z:
             counts.append(z.read("wpmz/waylines.wpml").decode().count("<Placemark>"))
     assert counts == [f["waypoints"] for f in flights]
+
+
+def add_dsm(path, tower_top=0.0, home_roof=0.0):
+    """Flat 1 m DSM over the 200 m test polygon plus a margin, with a building in the north-east."""
+    import numpy as np
+    from qgis.core import QgsRasterLayer
+    from test_clearance import write_raster
+    values = np.zeros((300, 300))
+    values[80:120, 180:220] = tower_top
+    values[270:290, 5:25] = home_roof  # around Home, set at (-35, -30) from the polygon's corner
+    write_raster(path, values, origin=(X0 - 50, Y0 + 250))
+    layer = QgsRasterLayer(str(path), "site dsm")
+    QgsProject.instance().addMapLayer(layer)
+    return layer
+
+
+def obstacle_mission(dock, tmp_path, **kwargs):
+    layer = add_dsm(tmp_path / "dsm.tif", **kwargs)
+    select_camera(dock, "litox1_12")
+    dock.iface.layer = polygon_layer()
+    dock.load_selected_polygon()
+    dock.home_metric = QgsPointXY(X0 - 35, Y0 - 30)
+    dock.altitude.setValue(60)
+    dock.speed.setValue(4)
+    dock.refresh_rasters()
+    dock.dsm.setCurrentIndex(dock.dsm.findData(layer.id()))
+    dock.obstacles.setChecked(True)
+
+
+def test_obstacle_check_is_off_by_default(dock):
+    assert not dock.obstacles.isChecked()
+    dock.iface.layer = polygon_layer()
+    dock.load_selected_polygon()
+    dock.generate()
+    assert dock.obstacle_report is None
+    assert "Obstacles" not in dock.lbl_status.text()
+
+
+def test_obstacle_check_raises_route(dock, tmp_path):
+    obstacle_mission(dock, tmp_path, tower_top=65.0)
+    dock.generate()
+    assert not dock.shown_messages
+    heights = [w["execute_h"] for w in dock.waypoints]
+    assert max(heights) == pytest.approx(75.0) and min(heights) == pytest.approx(60.0)
+    assert "Obstacles: raised" in dock.lbl_status.text()
+    assert "return-to-home altitude to at least 75 m" in dock.lbl_status.text()
+    layer = [x for x in QgsProject.instance().mapLayers().values() if x.name() == "GeoFly - Waypoints"][0]
+    assert max(f["raised_m"] for f in layer.getFeatures()) == pytest.approx(15.0)
+    assert min(f["clearance"] for f in layer.getFeatures()) == pytest.approx(10.0)
+
+
+def test_obstacle_check_needs_a_dsm(dock, tmp_path):
+    obstacle_mission(dock, tmp_path)
+    dock.dsm.setCurrentIndex(0)
+    dock.generate()
+    assert dock.shown_messages == [("critical", "Select a DSM raster for the obstacle check.")]
+
+
+def test_export_asks_when_home_looks_like_a_roof(dock, tmp_path, monkeypatch):
+    import geofly_qgis.dock as dock_module
+    obstacle_mission(dock, tmp_path, home_roof=5.0)
+    # Close enough to the roof's edge for open ground to be within reach of the check.
+    dock.home_metric = QgsPointXY(X0 - 40, Y0 - 25)
+    dock.generate()
+    assert "set Home to your take-off point" in dock.lbl_status.text()
+    asked = []
+    monkeypatch.setattr(dock_module.QMessageBox, "question",
+                        lambda *a: asked.append(a[2]) or dock_module.QMessageBox.StandardButton.No)
+    monkeypatch.setattr(dock_module.QFileDialog, "getSaveFileName", lambda *a: pytest.fail("must not save"))
+    dock.export()
+    assert len(asked) == 1 and "roof or a tree" in asked[0]
+
+
+def test_changed_split_needs_a_new_check(dock, tmp_path, monkeypatch):
+    import geofly_qgis.dock as dock_module
+    obstacle_mission(dock, tmp_path)
+    dock.generate()
+    assert len(dock._plan_flights()) == 1
+    dock.battery.setValue(6)
+    assert len(dock._plan_flights()) > 1
+    monkeypatch.setattr(dock_module.QMessageBox, "question", lambda *a: dock_module.QMessageBox.StandardButton.Yes)
+    dock.export()
+    assert dock.shown_messages and "Generate the mission again" in dock.shown_messages[-1][1]

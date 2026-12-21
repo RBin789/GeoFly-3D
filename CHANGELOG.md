@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Obstacle clearance:** choose a DSM and a minimum clearance, and the route is raised wherever it passes too close to a roof, tree or other obstacle, checked along the whole path. Warns about areas the DSM does not cover, a Home that looks like a roof or tree, and unsafe ways from Home to the first waypoint, and suggests a return-to-home altitude. Off by default; with it off, exports are unchanged. The waypoint layer gains `clearance` and `raised_m`.
 - **Compact panel:** settings sit two to a row, and the panel scrolls when the window is shorter than it, so the bottom buttons are always reachable. Text size is unchanged.
 - **Photo format:** choose 4:3 or 16:9 to match DJI Fly; 16:9 shortens the footprint along the flight line, and spacing, overlap and GSD now follow it.
 - **Photo timing check:** each camera mode has a minimum time between photos (48/50 MP: 5 s, measured on the Lito X1; 12 MP: 2 s, estimated). The panel warns when photos are planned closer together, offers "Slow to …" and "Hover … s at each photo" fixes, flags short gaps after generating, and asks before exporting such a mission.

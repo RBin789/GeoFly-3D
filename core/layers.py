@@ -32,6 +32,7 @@ def build_waypoints_layer(waypoints, to_project, project_crs):
         QgsField("id", QVariant.Int), QgsField("type", QVariant.String), QgsField("photo", QVariant.Int),
         QgsField("grid", QVariant.Int), QgsField("ground_msl", QVariant.Double),
         QgsField("execute_h", QVariant.Double), QgsField("agl_check", QVariant.Double),
+        QgsField("clearance", QVariant.Double), QgsField("raised_m", QVariant.Double),
     ])
     pts.updateFields()
     feats = []
@@ -47,6 +48,9 @@ def build_waypoints_layer(waypoints, to_project, project_crs):
             f["ground_msl"] = float(wp["ground_msl"])
         f["execute_h"] = float(wp["execute_h"])
         f["agl_check"] = float(wp["agl_check"])
+        for name in ("clearance", "raised_m"):  # only set by the obstacle check
+            if wp.get(name) is not None:
+                f[name] = float(wp[name])
         feats.append(f)
     pts.dataProvider().addFeatures(feats)
     pts.updateExtents()
