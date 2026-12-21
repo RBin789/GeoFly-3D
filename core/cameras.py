@@ -126,28 +126,6 @@ CAMERA_PROFILES = {
         "dji_profile": "mini3pro",
         "note": "1/1.3\" CMOS, 48 MP mode — native DJI Fly KMZ format confirmed",
     },
-    "mavic3e_20": {
-        "drone": "DJI Mavic 3 Enterprise",
-        "mode": "20 MP — Wide",
-        "sensor_w_mm": 17.3,
-        "sensor_h_mm": 13.0,
-        "focal_mm": 12.0,
-        "image_w_px": 5280,
-        "image_h_px": 3956,
-        "export_family": "planning_only",
-        "note": "4/3 CMOS, wide camera, mechanical shutter",
-    },
-    "matrice4e_20": {
-        "drone": "DJI Matrice 4E",
-        "mode": "20 MP — Wide",
-        "sensor_w_mm": 17.3,
-        "sensor_h_mm": 13.0,
-        "focal_mm": 12.0,
-        "image_w_px": 5280,
-        "image_h_px": 3956,
-        "export_family": "planning_only",
-        "note": "4/3 CMOS, wide camera, mechanical shutter",
-    },
 }
 
 DRONE_MODES = {

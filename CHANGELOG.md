@@ -7,6 +7,10 @@
 - Split KMZ files are now named `*_part_NN.kmz` (was `*_parte_NN.kmz`); the default save name is `GeoFly_QGIS_Mission.kmz`.
 - The panel now reads its version from `metadata.txt` instead of a hard-coded `v1.1.0`.
 - No change to flight maths or to the content of exported KMZ files.
+- Added a test suite (`./run_tests.sh`), including golden copies of the exported KMZ files.
+- Moved mission statistics, layer building and export preparation out of the panel into `core/` (same behaviour).
+- Fixed: setting Home on the map before loading a polygon left Home unusable ("Set the Home point").
+- Removed the Mavic 3 Enterprise and Matrice 4E camera profiles, which could not be selected.
 
 ## 1.2.2 — 2026-10-14
 

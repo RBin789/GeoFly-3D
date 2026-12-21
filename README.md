@@ -120,7 +120,7 @@ DJI Fly/wayline_mission/<UUID>/<UUID>.kmz
 
 The plugin's KMZ generation and execution was **field-validated with the DJI Mini 4 Pro / DJI Fly** during the development of GeoFly QGIS.
 
-Other drone/camera profiles may be available for **photogrammetric planning**, while export may remain blocked until the specific model has been validated.
+All drones in the selector can export a DJI Fly KMZ. Profiles other than the Mini 4 Pro were built from native DJI Fly KMZ files, so test each new model with a short mission first.
 
 ## Safety and responsibility
 
@@ -159,6 +159,16 @@ When reporting an issue, please include, where possible:
 - error message;
 - a sample file that reproduces the problem, provided it contains no sensitive data.
 
+## Development
+
+Tests run with the Python bundled in QGIS, because the plugin needs `qgis.core`:
+
+```sh
+./run_tests.sh
+```
+
+The first run installs pytest into `.test-deps/` (ignored by git). Set `QGIS_APP` if QGIS is not at `/Applications/QGIS.app`. `tests/golden/` holds the exact contents of the exported KMZ files; a change that alters them makes the tests fail. If the change is intended, regenerate them with `UPDATE_GOLDEN=1 ./run_tests.sh tests/test_dji_exporter.py`.
+
 ## Licence
 
 GeoFly QGIS is distributed under the **GNU General Public License v2.0**.
@@ -170,4 +180,4 @@ GeoFly QGIS is distributed under the **GNU General Public License v2.0**.
 - **DJI Lito X1:** DJI Fly export based on a native KMZ from that model.
 - **DJI Mini 3 Pro:** native DJI Fly format confirmed by a reference KMZ; GeoFly execution should still be validated with a short mission before operational use.
 
-Experimental profiles show a confirmation warning before generating the KMZ. The Mini 4 Pro profile has not been changed.
+Export runs without an extra confirmation for every profile. The Mini 4 Pro profile has not been changed.
