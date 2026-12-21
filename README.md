@@ -41,7 +41,7 @@ Contact: **arminipitolas@gmail.com**
   - Flight lines;
   - Waypoints;
   - Home.
-- Waypoints with terrain-check attributes, including `ground_msl`, `execute_h`, `agl_check`, `clearance` and `raised_m`.
+- Waypoints with terrain-check attributes, including `ground_msl`, `execute_h`, `agl_check`, `clearance`, `raised_m`, `pass` and `gimbal`.
 - **Whole-flight time estimate** (take-off, climb, transit, route, return and landing) and **splitting into battery-sized flights** at the ends of flight lines, also respecting DJI Fly's 200-waypoint limit.
 - **DJI Fly KMZ** export for the enabled export profiles.
 
@@ -61,7 +61,7 @@ The `agl_check` field lets you verify that the resulting height stays consistent
 
 ## Obstacle clearance
 
-Load a **DSM** (a surface raster that includes roofs and trees), choose it in **3. Terrain and obstacles**, tick **Clear obstacles by** and set the clearance (default 10 m). It works with or without terrain following, and is off by default.
+Load a **DSM** (a surface raster that includes roofs and trees), choose it in **4. Terrain and obstacles**, tick **Clear obstacles by** and set the clearance (default 10 m). It works with or without terrain following, and is off by default.
 
 - Every leg is checked along its whole length and 3 m to each side, using every raster cell in that strip. Where the route passes too close, the waypoints at both ends of the leg are raised. Nothing is lowered or moved sideways.
 - Heights are measured from the DSM's own height at Home, because DJI heights are relative to the take-off point. The DSM can use any vertical datum in metres, but it must cover Home, and **Home must be your real take-off point, on open ground**.
@@ -71,6 +71,16 @@ Load a **DSM** (a surface raster that includes roofs and trees), choose it in **
 A DSM can come from an earlier flight processed in WebODM (with `dsm` enabled), from government LiDAR, or from Copernicus GLO-30 (nearly worldwide, but at 30 m per pixel too coarse for single trees or houses).
 
 > **Warning:** a DSM can miss power lines and thin branches, and shows nothing built or grown since it was made. Always look over the site before flying.
+
+## Several passes in one mission
+
+**3. Passes** lists the passes the drone flies, in order, as one mission. Each has its own altitude, gimbal tilt, overlaps, direction and optional cross-grid; the fields below the list belong to the selected pass. **Add pass** copies the selected pass so you can change it. For a house, a good start is one pass straight down and one cross-grid at -45° for the walls.
+
+Speed, hover, photo format and **Fly past the edges** apply to every pass. The photo timing check uses the pass whose photos are closest together. The mission is still split only when it does not fit the battery or 200 waypoints. After changing a pass, generate again before exporting.
+
+In the KMZ, the camera turns to its new tilt on the way to the next pass, written the way DJI Fly writes a gimbal change. A mission with one pass is exported exactly as before.
+
+> Try a new multi-pass mission somewhere open first, and check that the camera tilts between passes.
 
 ## Tilted camera and edges
 
@@ -93,7 +103,7 @@ Set **Photo format** to the format chosen in DJI Fly. 16:9 photos cover about 25
 
 After **Generate mission**, the panel shows the estimated time of each flight. A flight is: take off, climb to the first waypoint, fly to it, fly the route (including any hover at photos and a short slow-down at each sharp turn), return home, descend and land.
 
-In **4. Battery**, set the flight time of one battery (defaults: Lito X1 36 min, Mini 4 Pro and Mini 3 Pro 34 min; Mini 5 Pro and Lito 1 use a cautious 30 min until confirmed) and a **reserve** (default 20%). The mission stays a single flight whenever it fits. Otherwise it is split into as few flights as possible, each ending at the end of a flight line and each within the battery time less the reserve and within 200 waypoints. Each flight is exported as its own KMZ (`…_part_01.kmz`, `…_part_02.kmz`, …) and starts and ends at Home.
+In **5. Battery**, set the flight time of one battery (defaults: Lito X1 36 min, Mini 4 Pro and Mini 3 Pro 34 min; Mini 5 Pro and Lito 1 use a cautious 30 min until confirmed) and a **reserve** (default 20%). The mission stays a single flight whenever it fits. Otherwise it is split into as few flights as possible, each ending at the end of a flight line and each within the battery time less the reserve and within 200 waypoints. Each flight is exported as its own KMZ (`…_part_01.kmz`, `…_part_02.kmz`, …) and starts and ends at Home.
 
 The timing defaults come from one short Lito X1 test flight, so treat the estimate as a guide and keep the reserve.
 
