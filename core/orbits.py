@@ -22,6 +22,7 @@ DEFAULT_RADIUS_M = 20.0
 DEFAULT_STEP_DEG = 10
 WALL_DISTANCE_M = 12.0       # default distance from the building's corners to the orbit
 CLOSE_TO_BUILDING_M = 5.0    # nearer than this to the building's outline gives a warning
+SAME_ORBIT_M = 3.0           # orbits closer than this in both height and radius see the same thing
 MIN_HEIGHT_M = 5.0
 MIN_AGL_M = 2.0
 # Shortest gap between photos flown without late photos on the Lito X1 (12 MP). Orbits set
@@ -207,6 +208,18 @@ def orbit_warnings(waypoints, passes, flights, centre, home, building_reach=None
                     f"Flight {number} starts partway round an orbit, and the way there from Home crosses the circle. "
                     f"Use a larger battery time or fewer photos so that the orbit fits in one flight."
                 )
+    flown = {wp["pass"]: float(wp["execute_h"]) for wp in waypoints if "level" in wp}
+    alike = [
+        (a, b) for i, (a, pa) in enumerate(orbits) for b, pb in orbits[i + 1:]
+        if a in flown and b in flown
+        and abs(flown[a] - flown[b]) < SAME_ORBIT_M and abs(pa["radius"] - pb["radius"]) < SAME_ORBIT_M
+    ]
+    if alike:
+        numbers = sorted({n for pair in alike for n in pair})
+        warnings.append(
+            f"Orbits {', '.join(map(str, numbers))} fly at almost the same height, so they repeat the same photos. "
+            f"Remove one, or change its height or radius. If obstacles raised them, a smaller radius may avoid the trees."
+        )
     if building_reach is not None:
         for number, p in orbits:
             above = building_height is not None and p["height"] >= building_height + CLOSE_TO_BUILDING_M

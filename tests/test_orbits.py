@@ -174,6 +174,15 @@ def test_raised_ring_stays_level_and_keeps_its_aim(tmp_path, utm_crs):
     assert after == pytest.approx(before, abs=0.6)
 
 
+def test_orbits_raised_to_the_same_height_are_reported():
+    passes = default_orbits(11.0)
+    wps = mission(passes)
+    for wp in wps:
+        wp["execute_h"] = max(wp["execute_h"], 17.0)
+    found = orbit_warnings(wps, passes, [{"start": 0}], CENTRE, HOME)
+    assert len(found) == 1 and found[0].startswith("Orbits 2, 3 fly at almost the same height")
+
+
 def test_reaiming_for_a_new_radius():
     assert reaimed_gimbal(-45, 20, new_radius=40) == -27
     assert reaimed_gimbal(-90, 20, rise=5) == -90

@@ -51,6 +51,10 @@ DJI_FLY_PROFILES = {
 }
 
 
+def supports_orbits(profile_key):
+    return get_dji_fly_profile(profile_key)["format"] == "native_djifly_102"
+
+
 def get_dji_fly_profile(profile_key):
     if profile_key not in DJI_FLY_PROFILES:
         raise ValueError(f"Unknown DJI Fly profile: {profile_key}")
@@ -495,8 +499,8 @@ def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=
     """
     validate_waypoints(waypoints_wgs84)
     validate_hover(hover_s)
-    profile = get_dji_fly_profile(dji_profile)
-    if profile["format"] != "native_djifly_102" and any("poi" in wp for wp in waypoints_wgs84):
+    get_dji_fly_profile(dji_profile)
+    if not supports_orbits(dji_profile) and any("poi" in wp for wp in waypoints_wgs84):
         raise ValueError(ORBITS_UNSUPPORTED)
     if chunks is None:
         chunks = [waypoints_wgs84[i:i + MAX_WAYPOINTS_PER_KMZ]
