@@ -7,6 +7,8 @@
 - **Hover at photos:** optional whole-second hover at every photo waypoint (0–30 s, off by default), written like DJI Fly's own waypoint hover. With hover off, exported KMZ files are byte-for-byte unchanged.
 - Speed can now go down to 0.5 m/s, in 0.1 m/s steps.
 - The flight-time estimate includes hover time.
+- **Whole-flight time estimate:** take-off, climb, flying to the start, the route (with hover and turns), return home, descent and landing, instead of distance ÷ speed alone. On the first Lito X1 test flight it gives about 2.4–2.9 min against DJI Fly's recorded 3 min (the old estimate was 1.3 min).
+- **Battery split:** set flight time per battery (Lito X1 36 min by default) and a reserve (20%). The mission stays one flight when it fits; otherwise it is split into as few flights as possible at the ends of flight lines, each within battery less reserve and 200 waypoints. A line that is too long on its own is cut as a last resort, with a warning. Export writes one KMZ per flight, and asks first if any flight is still too long.
 
 ## English translation
 

@@ -41,7 +41,7 @@ Contact: **arminipitolas@gmail.com**
   - Waypoints;
   - Home.
 - Waypoints with terrain-check attributes, including `ground_msl`, `execute_h` and `agl_check`.
-- Automatic splitting of DJI missions when needed, based on the waypoint limit configured in the plugin.
+- **Whole-flight time estimate** (take-off, climb, transit, route, return and landing) and **splitting into battery-sized flights** at the ends of flight lines, also respecting DJI Fly's 200-waypoint limit.
 - **DJI Fly KMZ** export for the enabled export profiles.
 
 ## Terrain following
@@ -68,6 +68,14 @@ The panel shows the planned time between photos and warns when it is too short. 
 - **Hover at photos:** the drone hovers a few whole seconds at every photo waypoint (written into the KMZ the same way DJI Fly writes a waypoint hover). It is off by default, and with it off the exported KMZ is unchanged.
 
 Set **Photo format** to the format chosen in DJI Fly. 16:9 photos cover about 25% less ground along the flight line than 4:3, so 4:3 is recommended for mapping.
+
+## Flight time and batteries
+
+After **Generate mission**, the panel shows the estimated time of each flight. A flight is: take off, climb to the first waypoint, fly to it, fly the route (including any hover at photos and a short slow-down at each sharp turn), return home, descend and land.
+
+In **4. Battery**, set the flight time of one battery (defaults: Lito X1 36 min, Mini 4 Pro and Mini 3 Pro 34 min; Mini 5 Pro and Lito 1 use a cautious 30 min until confirmed) and a **reserve** (default 20%). The mission stays a single flight whenever it fits. Otherwise it is split into as few flights as possible, each ending at the end of a flight line and each within the battery time less the reserve and within 200 waypoints. Each flight is exported as its own KMZ (`…_part_01.kmz`, `…_part_02.kmz`, …) and starts and ends at Home.
+
+The timing defaults come from one short Lito X1 test flight, so treat the estimate as a guide and keep the reserve.
 
 ## Installing from the ZIP file
 

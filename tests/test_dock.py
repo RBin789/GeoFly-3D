@@ -188,3 +188,54 @@ def test_generate_warns_and_export_asks_first(dock, monkeypatch, tmp_path):
     import zipfile
     with zipfile.ZipFile(kmz[0]) as z:
         assert "<wpml:hoverTime>4</wpml:hoverTime>" in z.read("wpmz/waylines.wpml").decode()
+
+
+def test_battery_defaults_follow_drone(dock):
+    from geofly_qgis.core.cameras import BATTERY_MINUTES
+    select_camera(dock, "litox1_12")
+    assert dock.battery.value() == BATTERY_MINUTES["DJI Lito X1"] == 36
+    assert dock.reserve.value() == 20
+    assert "28.8 min per flight" in dock.lbl_usable.text()
+    dock.reserve.setValue(10)
+    assert "32.4 min per flight" in dock.lbl_usable.text()
+    select_camera(dock, "mini4pro_12")
+    assert dock.battery.value() == BATTERY_MINUTES["DJI Mini 4 Pro"]
+
+
+def test_small_mission_is_one_flight(dock):
+    select_camera(dock, "litox1_12")
+    dock.iface.layer = polygon_layer(100.0)
+    dock.load_selected_polygon()
+    dock.altitude.setValue(40)
+    dock.speed.setValue(5)
+    dock.generate()
+    assert "in 1 flight" in dock.lbl_status.text()
+
+
+def test_large_mission_is_split_and_exported_per_flight(dock, tmp_path, monkeypatch):
+    import zipfile
+    import geofly_qgis.dock as dock_module
+    select_camera(dock, "litox1_12")
+    dock.iface.layer = polygon_layer(600.0)
+    dock.load_selected_polygon()
+    dock.altitude.setValue(40)
+    dock.front.setValue(70)
+    dock.side.setValue(70)
+    dock.speed.setValue(3)
+    dock.battery.setValue(10)
+    dock.generate()
+    flights = dock._plan_flights()
+    assert len(flights) > 1
+    assert f"in {len(flights)} flights" in dock.lbl_status.text()
+    assert all(f["fits"] for f in flights)
+
+    monkeypatch.setattr(dock_module.QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / "m.kmz"), ""))
+    monkeypatch.setattr(dock_module.QMessageBox, "question", lambda *a: dock_module.QMessageBox.StandardButton.Yes)
+    dock.export()
+    files = sorted(p.name for p in tmp_path.iterdir())
+    assert files == [f"m_part_{i:02d}.kmz" for i in range(1, len(flights) + 1)]
+    counts = []
+    for name in files:
+        with zipfile.ZipFile(tmp_path / name) as z:
+            counts.append(z.read("wpmz/waylines.wpml").decode().count("<Placemark>"))
+    assert counts == [f["waypoints"] for f in flights]
