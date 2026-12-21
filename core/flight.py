@@ -49,6 +49,38 @@ def _line_parts(geom: QgsGeometry):
     return [p] if len(p) >= 2 else []
 
 
+def _holes(polygon):
+    """The polygon's interior rings as one geometry, or None."""
+    polygons = polygon.asMultiPolygon() if polygon.isMultipart() else [polygon.asPolygon()]
+    rings = [QgsGeometry.fromPolygonXY([ring]) for rings in polygons for ring in rings[1:]]
+    return QgsGeometry.unaryUnion(rings) if rings else None
+
+
+def _look_ahead_parts(parts, dx, dy, start_back, end_back, holes):
+    """Move the start and end of a row's pieces back along the flying direction (dx, dy).
+
+    The pieces returned are drawn in that direction too.
+    """
+    origin = parts[0][0]
+    spans = []
+    for part in parts:
+        along = [_dot(p.x() - origin.x(), p.y() - origin.y(), dx, dy) for p in part]
+        spans.append((min(along) - start_back, max(along) - end_back))
+    joined = []
+    for start, end in sorted(spans):
+        if joined and start <= joined[-1][1]:  # pieces that now overlap are flown as one
+            joined[-1][1] = max(joined[-1][1], end)
+        else:
+            joined.append([start, end])
+    result = []
+    for span in joined:
+        line = QgsGeometry.fromPolylineXY([QgsPointXY(origin.x() + dx * t, origin.y() + dy * t) for t in span])
+        if holes is not None:
+            line = line.difference(holes)
+        result.extend(_line_parts(line))
+    return result
+
+
 def _dot(px, py, vx, vy):
     return px * vx + py * vy
 
@@ -67,15 +99,29 @@ def _append_if_distinct(waypoints, point, **attrs):
 
 
 def generate_grid(polygon_metric: QgsGeometry, line_spacing_m: float, photo_spacing_m: float,
-                  azimuth_deg: float, grid_id: int = 1):
+                  azimuth_deg: float, grid_id: int = 1, margin_m: float = 0.0, look_ahead_m: float = 0.0,
+                  end_early_m: float = 0.0):
     """Generates clipped parallel segments and a boustrophedon waypoint sequence.
 
     azimuth_deg is clockwise from North.
+    margin_m extends the flown area past the polygon's outer edge.
+    look_ahead_m is how far in front of the drone the photos land (tilted camera): each
+    line starts that much further back along its own direction, and stops end_early_m
+    sooner (at most look_ahead_m), so the photos cover the area.
+    None of these ever takes a line into a hole of the polygon, which may be a no-fly area.
     """
     if polygon_metric is None or polygon_metric.isEmpty():
         raise ValueError("Empty polygon.")
     if line_spacing_m <= 0 or photo_spacing_m <= 0:
         raise ValueError("Spacings must be greater than zero.")
+
+    holes = None
+    if margin_m > 0 or look_ahead_m > 0:
+        holes = _holes(polygon_metric)
+    if margin_m > 0:
+        polygon_metric = polygon_metric.buffer(margin_m, 16)
+        if holes is not None:
+            polygon_metric = polygon_metric.difference(holes)
 
     center = QgsPointXY(polygon_metric.centroid().asPoint())
     bb = polygon_metric.boundingBox()
@@ -113,6 +159,11 @@ def generate_grid(polygon_metric: QgsGeometry, line_spacing_m: float, photo_spac
         raw = QgsGeometry.fromPolylineXY([p1, p2])
         clipped = polygon_metric.intersection(raw)
         parts = _line_parts(clipped)
+        if parts and look_ahead_m > 0:
+            way = -1.0 if row % 2 == 1 else 1.0
+            parts = _look_ahead_parts(parts, dx * way, dy * way, look_ahead_m, min(end_early_m, look_ahead_m), holes)
+            if row % 2 == 1:
+                parts = [list(reversed(part)) for part in parts]
         if parts:
             # Sort disjoint pieces along line direction.
             def part_proj(part):

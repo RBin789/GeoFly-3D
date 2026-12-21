@@ -12,6 +12,8 @@ min_photo_interval_s is the shortest time the camera needs between two photos.
 values are cautious estimates (about 2 s for 12 MP, 5 s for 48/50 MP).
 """
 
+import math
+
 ASPECT_RATIOS = {
     "4:3": None,  # native sensor shape: use the profile values as they are
     "16:9": 9.0 / 16.0,
@@ -191,7 +193,34 @@ def _aspect_ratio(aspect):
     return ASPECT_RATIOS[aspect]
 
 
-def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, profile, aspect=DEFAULT_ASPECT):
+STRAIGHT_DOWN_DEG = -90
+SHALLOWEST_GROUND_DEG = -30  # above this the photo is mostly horizon and has no useful ground footprint
+
+
+def ground_tilt_rad(gimbal_deg):
+    """Camera tilt away from straight down, or 0 when it looks too near the horizon to plan on the ground."""
+    if gimbal_deg > SHALLOWEST_GROUND_DEG:
+        return 0.0
+    return math.radians(gimbal_deg - STRAIGHT_DOWN_DEG)
+
+
+def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, profile, aspect=DEFAULT_ASPECT,
+                       gimbal_deg=STRAIGHT_DOWN_DEG):
+    """Return spacings, footprint and GSD on flat ground.
+
+    With a tilted camera, the footprint and GSD are those at the photo's centre, which
+    lands look_ahead_m in front of the drone. Photo spacing is set at the photo's bottom
+    edge, which sees the nearest ground and so moves on fastest: consecutive photos then
+    share at least the front overlap. Line spacing does not change: the ground at the
+    photo's centre is seen wider, but neighbouring lines face opposite ways, so photos
+    that look alike are two lines apart and need the extra side overlap.
+
+    end_early_m is how much sooner a line that includes the margin can stop, because the
+    camera looks ahead: just late enough for the photo's bottom edge to pass the far edge.
+
+    margin_m is half the short side of a straight-down photo: how far past the edges to
+    fly so that they are photographed about as well as the middle.
+    """
     ratio = _aspect_ratio(aspect)
     focal_mm = float(profile["focal_mm"])
     sensor_w_mm = float(profile["sensor_w_mm"])
@@ -210,6 +239,21 @@ def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, prof
     footprint_along = altitude_agl_m * sensor_h_mm / focal_mm
     line_spacing = footprint_cross * (1.0 - side_overlap_pct / 100.0)
     photo_spacing = footprint_along * (1.0 - front_overlap_pct / 100.0)
+    margin = min(footprint_cross, footprint_along) / 2.0
+
+    tilt = ground_tilt_rad(gimbal_deg)
+    look_ahead = altitude_agl_m * math.tan(tilt)
+    end_early = 0.0
+    if tilt > 0:
+        bottom = -sensor_h_mm / focal_mm / 2.0
+        nearest = altitude_agl_m * math.tan(tilt + math.atan(bottom))
+        end_early = min(look_ahead, margin + nearest)
+        shared_from = bottom + (1.0 - front_overlap_pct / 100.0) * sensor_h_mm / focal_mm
+        photo_spacing = altitude_agl_m * (
+            math.tan(tilt + math.atan(shared_from)) - math.tan(tilt + math.atan(bottom))
+        )
+    footprint_cross /= math.cos(tilt)        # the ground is further away...
+    footprint_along /= math.cos(tilt) ** 2   # ...and also seen at a slant along the flight line
 
     gsd_x_cm = footprint_cross / image_w_px * 100.0
     gsd_y_cm = footprint_along / image_h_px * 100.0
@@ -220,6 +264,9 @@ def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, prof
         "photo_spacing_m": max(1.0, photo_spacing),
         "footprint_cross_m": footprint_cross,
         "footprint_along_m": footprint_along,
+        "look_ahead_m": look_ahead,
+        "end_early_m": end_early,
+        "margin_m": margin,
         "gsd_cm_px": gsd_cm,
         "gsd_x_cm_px": gsd_x_cm,
         "gsd_y_cm_px": gsd_y_cm,
