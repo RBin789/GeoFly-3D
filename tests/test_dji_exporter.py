@@ -198,3 +198,42 @@ def test_legacy_hover_follows_photo_in_sequence(tmp_path):
 def test_hover_must_be_whole_seconds_in_range(tmp_path, hover):
     with pytest.raises(ValueError, match="Hover time must be a whole number"):
         export_kmz(str(tmp_path / "m"), sample_waypoints(3), 50.0, 5.0, dji_profile="litox1", hover_s=hover)
+
+
+# --- planned flights as parts --------------------------------------------------------
+
+
+def test_chunks_are_written_as_separate_flights(tmp_path):
+    wps = sample_waypoints(10)
+    outputs = export_kmz(str(tmp_path / "m"), wps, 50.0, 5.0, dji_profile="litox1", chunks=[wps[:3], wps[3:]])
+    assert [os.path.basename(p) for p in outputs] == ["m_part_01.kmz", "m_part_02.kmz"]
+    assert waylines_text(outputs[0]).count("<Placemark>") == 3
+    assert waylines_text(outputs[1]).count("<Placemark>") == 7
+    # Each flight starts by setting the gimbal, like a mission of its own.
+    assert "gimbalRotate" in re.findall(r"<Placemark>.*?</Placemark>", waylines_text(outputs[1]), re.S)[0]
+
+
+def test_single_chunk_keeps_plain_name(tmp_path):
+    wps = sample_waypoints(5)
+    outputs = export_kmz(str(tmp_path / "m"), wps, 50.0, 5.0, dji_profile="litox1", chunks=[wps])
+    assert [os.path.basename(p) for p in outputs] == ["m.kmz"]
+
+
+def test_one_chunk_matches_default_export(tmp_path, fixed_time):
+    wps = sample_waypoints(50)
+    a = export_kmz(str(tmp_path / "a"), wps, 50.0, 5.0, dji_profile="litox1")[0]
+    b = export_kmz(str(tmp_path / "b"), wps, 50.0, 5.0, dji_profile="litox1", chunks=[wps])[0]
+    assert read_kmz(a) == read_kmz(b)
+
+
+@pytest.mark.parametrize(
+    "chunks, message",
+    [
+        ([], "no waypoints"),
+        ([[]], "Flight 1 has no waypoints"),
+        ([sample_waypoints(201)], "Flight 1 has 201 waypoints"),
+    ],
+)
+def test_bad_chunks(tmp_path, chunks, message):
+    with pytest.raises(ValueError, match=message):
+        export_kmz(str(tmp_path / "m"), sample_waypoints(3), 50.0, 5.0, dji_profile="litox1", chunks=chunks)

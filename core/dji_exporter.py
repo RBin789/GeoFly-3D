@@ -424,22 +424,41 @@ def _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile, ho
             z.writestr("waylines.wpml", waylines.encode("utf-8"))
 
 
+def validate_chunks(chunks):
+    if not chunks:
+        raise ValueError("There are no waypoints to export.")
+    for n, chunk in enumerate(chunks, start=1):
+        if not chunk:
+            raise ValueError(f"Flight {n} has no waypoints.")
+        if len(chunk) > MAX_WAYPOINTS_PER_KMZ:
+            raise ValueError(f"Flight {n} has {len(chunk)} waypoints; DJI Fly allows {MAX_WAYPOINTS_PER_KMZ}.")
+        validate_waypoints(chunk)
+
+
 def validate_hover(hover_s):
     if hover_s != int(hover_s) or not 0 <= hover_s <= MAX_HOVER_S:
         raise ValueError(f"Hover time must be a whole number of seconds from 0 to {MAX_HOVER_S}.")
 
 
-def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=-90, dji_profile="mini4pro", hover_s=0):
+def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=-90, dji_profile="mini4pro",
+               hover_s=0, chunks=None):
     """Write the mission as one or more DJI Fly KMZ files and return their paths.
 
     hover_s adds a hover of that many whole seconds at every photo waypoint (0 = none,
     which writes exactly the same files as before the option existed).
+
+    chunks, if given, is the list of waypoint lists to write as separate flights (for
+    example the battery-sized flights from core.flight_time.plan_flights); otherwise
+    the mission is cut every MAX_WAYPOINTS_PER_KMZ waypoints.
     """
     validate_waypoints(waypoints_wgs84)
     validate_hover(hover_s)
     get_dji_fly_profile(dji_profile)
-    chunks = [waypoints_wgs84[i:i + MAX_WAYPOINTS_PER_KMZ]
-              for i in range(0, len(waypoints_wgs84), MAX_WAYPOINTS_PER_KMZ)]
+    if chunks is None:
+        chunks = [waypoints_wgs84[i:i + MAX_WAYPOINTS_PER_KMZ]
+                  for i in range(0, len(waypoints_wgs84), MAX_WAYPOINTS_PER_KMZ)]
+    else:
+        validate_chunks(chunks)
     outputs = []
     base, ext = os.path.splitext(output_path)
     if ext.lower() != ".kmz":

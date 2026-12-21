@@ -159,6 +159,18 @@ DRONE_MODES = {
     "DJI Lito 1": ["lito1_12", "lito1_48"],
 }
 
+# Flight time of one battery, in minutes, used as the panel's default.
+# Lito X1: 36 min (as given for the user's drone). Mini 4 Pro / Mini 3 Pro: 34 min with the
+# standard battery. Mini 5 Pro and Lito 1 are not verified, so they use a cautious 30 min.
+# The panel lets you change it; check your drone's specification.
+BATTERY_MINUTES = {
+    "DJI Mini 5 Pro": 30,
+    "DJI Mini 4 Pro": 34,
+    "DJI Mini 3 Pro": 34,
+    "DJI Lito X1": 36,
+    "DJI Lito 1": 30,
+}
+
 
 def profile_label(profile):
     return f'{profile["mode"]}'
