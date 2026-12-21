@@ -3,7 +3,20 @@
 The geometry calculations use the physical sensor size and actual focal length.
 Image resolution changes the estimated GSD, but not the camera footprint for a
 fixed sensor/lens combination.
+
+Profiles describe the native 4:3 sensor. A 16:9 photo crops the short side of
+the sensor, which shortens the footprint along the flight line.
+
+min_photo_interval_s is the shortest time the camera needs between two photos.
+48 MP on the DJI Lito X1 was measured at about 5 s in a test flight; the other
+values are cautious estimates (about 2 s for 12 MP, 5 s for 48/50 MP).
 """
+
+ASPECT_RATIOS = {
+    "4:3": None,  # native sensor shape: use the profile values as they are
+    "16:9": 9.0 / 16.0,
+}
+DEFAULT_ASPECT = "4:3"
 
 CAMERA_PROFILES = {
     "mini5pro_12": {
@@ -14,6 +27,7 @@ CAMERA_PROFILES = {
         "focal_mm": 9.15,
         "image_w_px": 4096,
         "image_h_px": 3072,
+        "min_photo_interval_s": 2.0,
         "export_family": "djifly_native",
         "dji_profile": "mini5pro",
         "note": "1-inch CMOS, 12 MP mode, FOV 84° — native DJI Fly KMZ format confirmed",
@@ -26,6 +40,7 @@ CAMERA_PROFILES = {
         "focal_mm": 9.15,
         "image_w_px": 8192,
         "image_h_px": 6144,
+        "min_photo_interval_s": 5.0,
         "export_family": "djifly_native",
         "dji_profile": "mini5pro",
         "note": "1-inch CMOS, 50 MP mode, FOV 84° — native DJI Fly KMZ format confirmed",
@@ -38,6 +53,7 @@ CAMERA_PROFILES = {
         "focal_mm": 6.72,
         "image_w_px": 4032,
         "image_h_px": 3024,
+        "min_photo_interval_s": 2.0,
         "export_family": "djifly_native",
         "dji_profile": "litox1",
         "note": "1/1.3\" CMOS, 12 MP mode, 24 mm equivalent — native DJI Fly KMZ format confirmed",
@@ -50,6 +66,7 @@ CAMERA_PROFILES = {
         "focal_mm": 6.72,
         "image_w_px": 8064,
         "image_h_px": 6048,
+        "min_photo_interval_s": 5.0,
         "export_family": "djifly_native",
         "dji_profile": "litox1",
         "note": "1/1.3\" CMOS, 48 MP mode, 24 mm equivalent — native DJI Fly KMZ format confirmed",
@@ -62,6 +79,7 @@ CAMERA_PROFILES = {
         "focal_mm": 4.84,
         "image_w_px": 4000,
         "image_h_px": 3000,
+        "min_photo_interval_s": 2.0,
         "export_family": "djifly_native",
         "dji_profile": "lito1",
         "note": "1/2\" CMOS, 12 MP mode, 26.2 mm equivalent — native DJI Fly KMZ format confirmed",
@@ -74,6 +92,7 @@ CAMERA_PROFILES = {
         "focal_mm": 4.84,
         "image_w_px": 8000,
         "image_h_px": 6000,
+        "min_photo_interval_s": 5.0,
         "export_family": "djifly_native",
         "dji_profile": "lito1",
         "note": "1/2\" CMOS, 48 MP mode, 26.2 mm equivalent — native DJI Fly KMZ format confirmed",
@@ -86,6 +105,7 @@ CAMERA_PROFILES = {
         "focal_mm": 6.72,
         "image_w_px": 4032,
         "image_h_px": 3024,
+        "min_photo_interval_s": 2.0,
         "export_family": "mini4pro_djifly",
         "dji_profile": "mini4pro",
         "note": "1/1.3\" CMOS, 12 MP mode — DJI Fly export field-validated",
@@ -98,6 +118,7 @@ CAMERA_PROFILES = {
         "focal_mm": 6.72,
         "image_w_px": 8064,
         "image_h_px": 6048,
+        "min_photo_interval_s": 5.0,
         "export_family": "mini4pro_djifly",
         "dji_profile": "mini4pro",
         "note": "1/1.3\" CMOS, 48 MP mode — DJI Fly export field-validated",
@@ -110,6 +131,7 @@ CAMERA_PROFILES = {
         "focal_mm": 6.72,
         "image_w_px": 4032,
         "image_h_px": 3024,
+        "min_photo_interval_s": 2.0,
         "export_family": "djifly_native",
         "dji_profile": "mini3pro",
         "note": "1/1.3\" CMOS, 12 MP mode — native DJI Fly KMZ format confirmed",
@@ -122,6 +144,7 @@ CAMERA_PROFILES = {
         "focal_mm": 6.72,
         "image_w_px": 8064,
         "image_h_px": 6048,
+        "min_photo_interval_s": 5.0,
         "export_family": "djifly_native",
         "dji_profile": "mini3pro",
         "note": "1/1.3\" CMOS, 48 MP mode — native DJI Fly KMZ format confirmed",
@@ -141,12 +164,30 @@ def profile_label(profile):
     return f'{profile["mode"]}'
 
 
-def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, profile):
+def image_size_px(profile, aspect=DEFAULT_ASPECT):
+    """Return (width, height) in pixels of a photo in the given aspect ratio."""
+    ratio = _aspect_ratio(aspect)
+    width = int(profile["image_w_px"])
+    if ratio is None:
+        return width, int(profile["image_h_px"])
+    return width, int(round(width * ratio))
+
+
+def _aspect_ratio(aspect):
+    if aspect not in ASPECT_RATIOS:
+        raise ValueError(f"Unknown photo format: {aspect}")
+    return ASPECT_RATIOS[aspect]
+
+
+def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, profile, aspect=DEFAULT_ASPECT):
+    ratio = _aspect_ratio(aspect)
     focal_mm = float(profile["focal_mm"])
     sensor_w_mm = float(profile["sensor_w_mm"])
     sensor_h_mm = float(profile["sensor_h_mm"])
-    image_w_px = int(profile["image_w_px"])
-    image_h_px = int(profile["image_h_px"])
+    image_w_px, image_h_px = image_size_px(profile, aspect)
+    if ratio is not None:
+        # The long side of the sensor is kept; the short side is cropped.
+        sensor_h_mm = sensor_w_mm * ratio
 
     if focal_mm <= 0 or sensor_w_mm <= 0 or sensor_h_mm <= 0:
         raise ValueError("Invalid physical camera parameters.")
@@ -170,4 +211,6 @@ def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, prof
         "gsd_cm_px": gsd_cm,
         "gsd_x_cm_px": gsd_x_cm,
         "gsd_y_cm_px": gsd_y_cm,
+        "image_w_px": image_w_px,
+        "image_h_px": image_h_px,
     }

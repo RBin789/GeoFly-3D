@@ -68,3 +68,9 @@ def test_export_points(utm_crs):
     assert -18.2 < data[0]["lat"] < -18.0
     assert data[1]["lon"] > data[0]["lon"]
     assert set(data[0]) == {"lon", "lat", "execute_h", "photo"}
+
+
+def test_mission_stats_adds_hover_per_photo():
+    wps = [wp(0, 0), wp(300, 0, photo=True), wp(300, 400, photo=True)]
+    stats = mission_stats(wps, 5.0, hover_s=3)
+    assert stats["minutes"] == pytest.approx((700.0 / 5.0 + 2 * 3) / 60.0)

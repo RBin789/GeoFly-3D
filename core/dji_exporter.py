@@ -3,6 +3,7 @@ import time
 import zipfile
 
 MAX_WAYPOINTS_PER_KMZ = 200
+MAX_HOVER_S = 30  # DJI Fly allows 0-30 s of hover per waypoint
 WPML_NS_LEGACY = "http://www.dji.com/wpmz/1.0.6"
 WPML_NS_NATIVE = "http://www.uav.com/wpmz/1.0.2"
 
@@ -108,7 +109,18 @@ def _build_legacy_template(global_height, speed, dji_profile):
 </kml>'''
 
 
-def _legacy_action_group(idx, photo, first, gimbal_pitch):
+def _hover_action(action_id, hover_s, indent="          "):
+    # Same layout as a hover written by DJI Fly itself: whole seconds.
+    return f'''{indent}<wpml:action>
+{indent}  <wpml:actionId>{action_id}</wpml:actionId>
+{indent}  <wpml:actionActuatorFunc>hover</wpml:actionActuatorFunc>
+{indent}  <wpml:actionActuatorFuncParam>
+{indent}    <wpml:hoverTime>{int(hover_s)}</wpml:hoverTime>
+{indent}  </wpml:actionActuatorFuncParam>
+{indent}</wpml:action>'''
+
+
+def _legacy_action_group(idx, photo, first, gimbal_pitch, hover_s=0):
     actions = []
     action_id = 0
     if first:
@@ -144,6 +156,10 @@ def _legacy_action_group(idx, photo, first, gimbal_pitch):
               <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
             </wpml:actionActuatorFuncParam>
           </wpml:action>''')
+        action_id += 1
+        if hover_s > 0:
+            # Sequence mode: take the photo, then hover so the camera is ready for the next one.
+            actions.append(_hover_action(action_id, hover_s))
     if not actions:
         return ""
     joined = "\n".join(actions)
@@ -159,10 +175,10 @@ def _legacy_action_group(idx, photo, first, gimbal_pitch):
         </wpml:actionGroup>'''
 
 
-def _build_legacy_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile):
+def _build_legacy_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, hover_s=0):
     placemarks = []
     for idx, wp in enumerate(waypoints_wgs84):
-        action_group = _legacy_action_group(idx, bool(wp.get("photo")), idx == 0, gimbal_pitch)
+        action_group = _legacy_action_group(idx, bool(wp.get("photo")), idx == 0, gimbal_pitch, hover_s)
         if action_group:
             action_group = "\n" + action_group
         placemarks.append(f'''      <Placemark>
@@ -279,7 +295,11 @@ def _native_gimbal_evenly_group(group_id, last_index, gimbal_pitch):
         </wpml:actionGroup>'''
 
 
-def _native_photo_group(group_id, wp_index):
+def _native_photo_group(group_id, wp_index, hover_action_id=None, hover_s=0):
+    hover = ""
+    if hover_s > 0:
+        # Parallel with takePhoto, as DJI Fly writes it.
+        hover = "\n" + _hover_action(hover_action_id, hover_s)
     return f'''        <wpml:actionGroup>
           <wpml:actionGroupId>{group_id}</wpml:actionGroupId>
           <wpml:actionGroupStartIndex>{wp_index}</wpml:actionGroupStartIndex>
@@ -294,15 +314,18 @@ def _native_photo_group(group_id, wp_index):
             <wpml:actionActuatorFuncParam>
               <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
             </wpml:actionActuatorFuncParam>
-          </wpml:action>
+          </wpml:action>{hover}
         </wpml:actionGroup>'''
 
 
-def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile):
+def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, hover_s=0):
     # The skeleton below replicates the pattern observed in the native KMZ files provided by the user.
     # The only additions are the takePhoto actions required for GeoFly mapping.
     last_index = len(waypoints_wgs84) - 1
     group_id = 1
+    # Action ids must be unique: existing actions reuse their group id, hover actions come after them.
+    photo_count = sum(1 for wp in waypoints_wgs84 if wp.get("photo"))
+    hover_action_id = 2 + photo_count + 1
     placemarks = []
 
     for idx, wp in enumerate(waypoints_wgs84):
@@ -313,8 +336,10 @@ def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile):
             groups.append(_native_gimbal_evenly_group(group_id, last_index, gimbal_pitch))
             group_id += 1
         if bool(wp.get("photo")):
-            groups.append(_native_photo_group(group_id, idx))
+            groups.append(_native_photo_group(group_id, idx, hover_action_id, hover_s))
             group_id += 1
+            if hover_s > 0:
+                hover_action_id += 1
         action_groups = "\n" + "\n".join(groups) if groups else ""
 
         placemarks.append(f'''      <Placemark>
@@ -383,24 +408,35 @@ def validate_waypoints(waypoints):
             raise ValueError(f"Waypoint {i}: executeHeight below 2 m.")
 
 
-def _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile):
+def _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile, hover_s=0):
     profile = get_dji_fly_profile(dji_profile)
     if profile["format"] == "native_djifly_102":
         template = _build_native_template(speed, dji_profile)
-        waylines = _build_native_waylines(chunk, speed, gimbal_pitch, dji_profile)
+        waylines = _build_native_waylines(chunk, speed, gimbal_pitch, dji_profile, hover_s)
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr("wpmz/template.kml", template.encode("utf-8"))
             z.writestr("wpmz/waylines.wpml", waylines.encode("utf-8"))
     else:
         template = _build_legacy_template(global_height, speed, dji_profile)
-        waylines = _build_legacy_waylines(chunk, speed, gimbal_pitch, dji_profile)
+        waylines = _build_legacy_waylines(chunk, speed, gimbal_pitch, dji_profile, hover_s)
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr("template.kml", template.encode("utf-8"))
             z.writestr("waylines.wpml", waylines.encode("utf-8"))
 
 
-def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=-90, dji_profile="mini4pro"):
+def validate_hover(hover_s):
+    if hover_s != int(hover_s) or not 0 <= hover_s <= MAX_HOVER_S:
+        raise ValueError(f"Hover time must be a whole number of seconds from 0 to {MAX_HOVER_S}.")
+
+
+def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=-90, dji_profile="mini4pro", hover_s=0):
+    """Write the mission as one or more DJI Fly KMZ files and return their paths.
+
+    hover_s adds a hover of that many whole seconds at every photo waypoint (0 = none,
+    which writes exactly the same files as before the option existed).
+    """
     validate_waypoints(waypoints_wgs84)
+    validate_hover(hover_s)
     get_dji_fly_profile(dji_profile)
     chunks = [waypoints_wgs84[i:i + MAX_WAYPOINTS_PER_KMZ]
               for i in range(0, len(waypoints_wgs84), MAX_WAYPOINTS_PER_KMZ)]
@@ -410,6 +446,6 @@ def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=
         base = output_path
     for part_idx, chunk in enumerate(chunks, start=1):
         path = f"{base}_part_{part_idx:02d}.kmz" if len(chunks) > 1 else f"{base}.kmz"
-        _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile)
+        _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile, hover_s)
         outputs.append(path)
     return outputs
