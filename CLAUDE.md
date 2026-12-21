@@ -4,7 +4,7 @@ Working rules for this repository (a fork of GeoFly-QGIS, a QGIS plugin).
 
 ## Git
 
-- Do the work on a feature branch (the English translation lives on `english`), never directly on `main`.
+- Do the work on a feature branch, never directly on `main`.
 - Commit after each logical step, and only once the checks for that step pass. Use clear, descriptive commit messages.
 - Push only to `origin` (this fork). Never push to `upstream` (the original GeoFly-QGIS repository).
 - Never force-push.
@@ -23,3 +23,27 @@ Working rules for this repository (a fork of GeoFly-QGIS, a QGIS plugin).
 
 - Do not change flight maths (grid, spacing, GSD, terrain following) or the structure/content of the exported DJI Fly KMZ files.
 - Keep the GPL-2.0 licence and the original author credit.
+
+## Tests
+
+- Run `./run_tests.sh` (add `-q` for short output). It uses the Python inside QGIS, so QGIS must be installed.
+- `tests/golden/` holds reference KMZ files. They must keep passing unchanged. Only regenerate them (`UPDATE_GOLDEN=1`) when a change is meant to alter the KMZ.
+- New options are off by default, so that default exports stay byte-for-byte the same.
+
+## Code map
+
+- `dock.py`: the panel. Keep logic in `core/`, where it can be tested without the panel.
+- `core/cameras.py`: camera profiles, spacing, footprint, GSD, tilt.
+- `core/flight.py`: one grid of flight lines. `core/passes.py`: several passes joined into one route.
+- `core/terrain.py`: terrain following from a DEM/DTM. `core/clearance.py`: raising the route over obstacles in a DSM.
+- `core/photo_timing.py`: time between photos. `core/flight_time.py`: flight time and battery-sized flights.
+- `core/dji_exporter.py`: the KMZ files. `core/layers.py`: the QGIS layers.
+
+## Facts that are easy to get wrong
+
+- KMZ heights (`executeHeight`) are relative to the take-off point, not the ground. Everything is measured from Home, so Home must be the real take-off point.
+- Waypoints carry `point` (metric CRS), `execute_h`, `photo`, `grid`, `row`, `pass` and `gimbal`. Flights are split only where `grid` or `row` changes, so every flight line needs its own pair.
+- DJI Fly allows 200 waypoints per file.
+- The Lito X1 flies through waypoints without stopping, even though the KMZ asks it to stop. Use hover to make it wait.
+- In the native KMZ, `<coordinates>` is longitude,latitude but `waypointPoiPoint` is latitude,longitude,altitude.
+- The camera needs about 5 s between photos in 48 MP (measured). 12 MP kept up at 2.75 s; the 2 s in the profile is an estimate.
