@@ -47,3 +47,12 @@ def qgis_app():
 def utm_crs():
     from qgis.core import QgsCoordinateReferenceSystem
     return QgsCoordinateReferenceSystem("EPSG:32723")
+
+
+FIXED_TIME = 1700000000.123
+
+
+@pytest.fixture
+def fixed_time(monkeypatch):
+    from geofly_qgis.core import dji_exporter
+    monkeypatch.setattr(dji_exporter.time, "time", lambda: FIXED_TIME)

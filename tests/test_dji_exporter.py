@@ -12,7 +12,6 @@ import zipfile
 
 import pytest
 
-from geofly_qgis.core import dji_exporter
 from geofly_qgis.core.dji_exporter import (
     DJI_FLY_PROFILES,
     MAX_WAYPOINTS_PER_KMZ,
@@ -22,7 +21,6 @@ from geofly_qgis.core.dji_exporter import (
 )
 
 GOLDEN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golden")
-FIXED_TIME = 1700000000.123
 UPDATE = os.environ.get("UPDATE_GOLDEN") == "1"
 
 
@@ -36,11 +34,6 @@ def sample_waypoints(n):
         }
         for i in range(n)
     ]
-
-
-@pytest.fixture
-def fixed_time(monkeypatch):
-    monkeypatch.setattr(dji_exporter.time, "time", lambda: FIXED_TIME)
 
 
 def read_kmz(path):

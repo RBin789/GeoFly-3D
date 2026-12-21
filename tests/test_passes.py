@@ -9,7 +9,7 @@ from geofly_qgis.core.flight import generate_grid
 from geofly_qgis.core.flight_time import FLIGHT_TIME_DEFAULTS as D, line_ranges, plan_flights, route_seconds
 from geofly_qgis.core.mission import merge_waypoints
 from geofly_qgis.core.passes import pass_label, plan_passes
-from test_dji_exporter import fixed_time, read_kmz, sample_waypoints, waylines_text  # noqa: F401
+from test_dji_exporter import read_kmz, sample_waypoints, waylines_text
 
 X0, Y0 = 500000.0, 8000000.0
 LITO = CAMERA_PROFILES["litox1_12"]
@@ -98,7 +98,7 @@ def with_gimbals(gimbals):
 
 @pytest.mark.parametrize("profile", sorted(DJI_FLY_PROFILES))
 @pytest.mark.parametrize("hover", [0, 3])
-def test_same_gimbal_everywhere_is_identical_to_a_single_pass(tmp_path, fixed_time, profile, hover):  # noqa: F811
+def test_same_gimbal_everywhere_is_identical_to_a_single_pass(tmp_path, fixed_time, profile, hover):
     a = export_kmz(str(tmp_path / "a"), sample_waypoints(12), 50.0, 5.0, -60, profile, hover)[0]
     b = export_kmz(str(tmp_path / "b"), with_gimbals([-60] * 12), 50.0, 5.0, -60, profile, hover)[0]
     assert read_kmz(a) == read_kmz(b)
