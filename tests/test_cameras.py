@@ -84,3 +84,7 @@ def test_invalid_resolution(field):
     with pytest.raises(ValueError, match="Invalid camera resolution"):
         spacing_for_camera(100, 75, 75, profile)
 
+
+def test_every_profile_is_selectable():
+    selectable = {key for keys in DRONE_MODES.values() for key in keys}
+    assert set(CAMERA_PROFILES) == selectable
