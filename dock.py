@@ -9,6 +9,7 @@ from qgis.PyQt.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QListWidget,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -30,7 +31,6 @@ from qgis.core import (
 from qgis.gui import QgsMapToolEmitPoint
 
 from .core.flight import (
-    generate_grid,
     metric_crs_for_geometry,
     transform_geometry,
     transform_point,
@@ -44,7 +44,6 @@ from .core.cameras import (
     SHALLOWEST_GROUND_DEG,
     image_size_px,
     profile_label,
-    spacing_for_camera,
 )
 from .core.terrain import apply_constant_height, apply_terrain
 from .core.clearance import (
@@ -58,7 +57,8 @@ from .core.clearance import (
 from .core.dji_exporter import export_kmz
 from .core.layers import build_mission_layers
 from .core.flight_time import DEFAULT_RESERVE_PCT, plan_flights, usable_seconds
-from .core.mission import export_points, merge_waypoints, mission_stats
+from .core.mission import export_points, mission_stats
+from .core.passes import PASS_KEYS, pass_label, pass_spacing, plan_passes
 from .core.photo_timing import MAX_HOVER_S, MIN_SPEED_MS, check_mission, check_spacing
 from .core.version import plugin_version
 
@@ -82,6 +82,8 @@ class GeoFlyDock(QDockWidget):
         self._suggested_speed = None
         self._suggested_hover = None
         self.obstacle_report = None
+        self.passes = []
+        self.mission_passes = []
         self._build_ui()
         self.refresh_rasters()
 
@@ -111,7 +113,7 @@ class GeoFlyDock(QDockWidget):
         area_lay.addWidget(self.lbl_home, 2, 0, 1, 2)
         lay.addWidget(area_box)
 
-        param_box = QGroupBox("2. Drone, camera and flight")
+        param_box = QGroupBox("2. Drone and camera")
         grid = QGridLayout(param_box)
         self.drone = QComboBox()
         for drone_name in DRONE_MODES.keys():
@@ -137,7 +139,7 @@ class GeoFlyDock(QDockWidget):
         self.gimbal = QSpinBox(); self.gimbal.setRange(-90, 60); self.gimbal.setValue(-90); self.gimbal.setSuffix("°")
         self.gimbal.setToolTip("Camera tilt: -90° looks straight down, -45° looks ahead and down. Photo spacing allows for it.")
         self.cross = QCheckBox("Cross-grid flight (+90°)")
-        self.margin = QCheckBox("Fly past the edges")
+        self.margin = QCheckBox("Fly past the edges (all passes)")
         self.margin.setToolTip(
             "Extend the flight outside the polygon so its edges are photographed about as well as the middle. "
             "With a tilted camera, lines also start further back, because the photos land ahead of the drone."
@@ -156,27 +158,43 @@ class GeoFlyDock(QDockWidget):
         grid.addWidget(label("Format:"), 1, 2)
         grid.addWidget(self.aspect, 1, 3)
         grid.addWidget(self.lbl_camera_info, 2, 0, 1, 4)
-        grid.addWidget(label("Altitude:"), 3, 0)
-        grid.addWidget(self.altitude, 3, 1)
-        grid.addWidget(label("Speed:"), 3, 2)
-        grid.addWidget(self.speed, 3, 3)
-        grid.addWidget(label("Front overlap:"), 4, 0)
-        grid.addWidget(self.front, 4, 1)
-        grid.addWidget(label("Side overlap:"), 4, 2)
-        grid.addWidget(self.side, 4, 3)
-        grid.addWidget(label("Direction:"), 5, 0)
-        grid.addWidget(self.angle, 5, 1)
-        grid.addWidget(label("Gimbal:"), 5, 2)
-        grid.addWidget(self.gimbal, 5, 3)
-        grid.addWidget(label("Hover:"), 6, 0)
-        grid.addWidget(self.hover, 6, 1)
-        grid.addWidget(self.cross, 6, 2, 1, 2)
-        grid.addWidget(self.margin, 7, 0, 1, 4)
+        grid.addWidget(label("Speed:"), 3, 0)
+        grid.addWidget(self.speed, 3, 1)
+        grid.addWidget(label("Hover:"), 3, 2)
+        grid.addWidget(self.hover, 3, 3)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
         lay.addWidget(param_box)
 
-        terrain_box = QGroupBox("3. Terrain and obstacles")
+        # The fields below the list always show, and change, the selected pass.
+        pass_box = QGroupBox("3. Passes")
+        pass_grid = QGridLayout(pass_box)
+        self.pass_list = QListWidget()
+        self.pass_list.setToolTip("Passes are flown in this order, in one mission. The settings below are those of the selected pass.")
+        self.pass_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.btn_add_pass = QPushButton("Add pass")
+        self.btn_add_pass.setToolTip("Add a copy of the selected pass, then change its settings below.")
+        self.btn_remove_pass = QPushButton("Remove pass")
+        pass_grid.addWidget(self.pass_list, 0, 0, 1, 4)
+        pass_grid.addWidget(self.btn_add_pass, 1, 0, 1, 2)
+        pass_grid.addWidget(self.btn_remove_pass, 1, 2, 1, 2)
+        pass_grid.addWidget(label("Altitude:"), 2, 0)
+        pass_grid.addWidget(self.altitude, 2, 1)
+        pass_grid.addWidget(label("Gimbal:"), 2, 2)
+        pass_grid.addWidget(self.gimbal, 2, 3)
+        pass_grid.addWidget(label("Front overlap:"), 3, 0)
+        pass_grid.addWidget(self.front, 3, 1)
+        pass_grid.addWidget(label("Side overlap:"), 3, 2)
+        pass_grid.addWidget(self.side, 3, 3)
+        pass_grid.addWidget(label("Direction:"), 4, 0)
+        pass_grid.addWidget(self.angle, 4, 1)
+        pass_grid.addWidget(self.cross, 4, 2, 1, 2)
+        pass_grid.addWidget(self.margin, 5, 0, 1, 4)
+        pass_grid.setColumnStretch(1, 1)
+        pass_grid.setColumnStretch(3, 1)
+        lay.addWidget(pass_box)
+
+        terrain_box = QGroupBox("4. Terrain and obstacles")
         terrain_lay = QGridLayout(terrain_box)
         self.terrain = QCheckBox("Keep constant AGL using raster")
         self.dem = QComboBox()
@@ -202,7 +220,7 @@ class GeoFlyDock(QDockWidget):
         terrain_lay.setColumnStretch(1, 1)
         lay.addWidget(terrain_box)
 
-        battery_box = QGroupBox("4. Battery")
+        battery_box = QGroupBox("5. Battery")
         battery_lay = QGridLayout(battery_box)
         self.battery = QSpinBox(); self.battery.setRange(5, 60); self.battery.setSuffix(" min")
         self.battery.setToolTip("Flight time of one full battery. Missions are split into flights that fit.")
@@ -262,8 +280,16 @@ class GeoFlyDock(QDockWidget):
         self.drone.currentIndexChanged.connect(self._refresh_camera_modes)
         self.camera_mode.currentIndexChanged.connect(self.update_spacing_label)
         self.aspect.currentIndexChanged.connect(self.update_spacing_label)
-        for w in (self.altitude, self.front, self.side, self.speed, self.hover, self.gimbal):
+        for w in (self.speed, self.hover):
             w.valueChanged.connect(self.update_spacing_label)
+        for w in (self.altitude, self.front, self.side, self.angle, self.gimbal):
+            w.valueChanged.connect(self._pass_edited)
+        self.cross.toggled.connect(self._pass_edited)
+        self.pass_list.currentRowChanged.connect(self._pass_selected)
+        self.btn_add_pass.clicked.connect(self.add_pass)
+        self.btn_remove_pass.clicked.connect(self.remove_pass)
+        self.passes = [self._pass_from_controls()]
+        self._show_passes(0)
         self.margin.toggled.connect(self.update_spacing_label)
         self.btn_fix_speed.clicked.connect(self.apply_suggested_speed)
         self.battery.valueChanged.connect(self._update_usable_label)
@@ -313,18 +339,59 @@ class GeoFlyDock(QDockWidget):
     def _aspect(self):
         return self.aspect.currentData() or DEFAULT_ASPECT
 
-    def _spacing(self, profile):
-        return spacing_for_camera(
-            self.altitude.value(), self.front.value(), self.side.value(), profile, self._aspect(),
-            self.gimbal.value(),
-        )
+    def _pass_from_controls(self):
+        return {
+            "altitude": self.altitude.value(), "front": self.front.value(), "side": self.side.value(),
+            "angle": self.angle.value(), "gimbal": self.gimbal.value(), "cross": self.cross.isChecked(),
+        }
 
-    def _margins(self, calc):
-        """Keyword arguments for generate_grid: none unless the edge margin is on."""
-        if not self.margin.isChecked():
-            return {}
-        return {"margin_m": calc["margin_m"], "look_ahead_m": calc["look_ahead_m"],
-                "end_early_m": calc["end_early_m"]}
+    def _show_passes(self, row):
+        """Rebuild the list, select a row and load that pass into the fields."""
+        self.pass_list.blockSignals(True)
+        self.pass_list.clear()
+        self.pass_list.addItems([pass_label(i, p) for i, p in enumerate(self.passes, start=1)])
+        self.pass_list.setCurrentRow(row)
+        self.pass_list.blockSignals(False)
+        lines = min(5, len(self.passes))
+        self.pass_list.setFixedHeight(lines * self.pass_list.sizeHintForRow(0) + 2 * self.pass_list.frameWidth() + 2)
+        self.btn_remove_pass.setEnabled(len(self.passes) > 1)
+        self._pass_selected(row)
+
+    def _pass_selected(self, row):
+        if not 0 <= row < len(self.passes):
+            return
+        settings = dict(self.passes[row])
+        for key in PASS_KEYS:
+            widget = getattr(self, key)
+            widget.blockSignals(True)
+            if key == "cross":
+                widget.setChecked(settings[key])
+            else:
+                widget.setValue(settings[key])
+            widget.blockSignals(False)
+        self.update_spacing_label()
+
+    def _pass_edited(self, *_):
+        row = self.pass_list.currentRow()
+        if 0 <= row < len(self.passes):
+            self.passes[row] = self._pass_from_controls()
+            self.pass_list.item(row).setText(pass_label(row + 1, self.passes[row]))
+        self.update_spacing_label()
+
+    def add_pass(self):
+        row = max(0, self.pass_list.currentRow())
+        self.passes.insert(row + 1, dict(self.passes[row]))
+        self._show_passes(row + 1)
+
+    def remove_pass(self):
+        row = self.pass_list.currentRow()
+        if len(self.passes) > 1 and row >= 0:
+            del self.passes[row]
+            self._show_passes(min(row, len(self.passes) - 1))
+
+    def _spacing(self, profile):
+        """Spacing of the selected pass."""
+        return pass_spacing(self._pass_from_controls(), profile, self._aspect())
 
     def _tilt_text(self, calc):
         text = ""
@@ -338,14 +405,22 @@ class GeoFlyDock(QDockWidget):
             if not self.margin.isChecked():
                 text += ' Tick "Fly past the edges" to cover the start of each line.'
         if self.margin.isChecked():
-            reach = calc["margin_m"] + calc["look_ahead_m"]
+            spacings = [pass_spacing(p, self._camera_profile(), self._aspect()) for p in self.passes]
+            reach = max(s["margin_m"] + s["look_ahead_m"] for s in spacings)
             text += f"\nFlies up to {reach:.0f} m outside the polygon. Check you may fly there."
         return text
 
     def _spacing_check(self, profile, calc):
+        """Photo timing for the given spacing."""
         return check_spacing(
             calc["photo_spacing_m"], self.speed.value(), self.hover.value(), profile["min_photo_interval_s"]
         )
+
+    def _tightest_pass(self, profile):
+        """(number, spacing) of the pass with the closest photos: speed and hover are shared, so it decides."""
+        spacings = [pass_spacing(p, profile, self._aspect()) for p in self.passes]
+        index = min(range(len(spacings)), key=lambda i: spacings[i]["photo_spacing_m"])
+        return index + 1, spacings[index]
 
     def update_spacing_label(self):
         profile = self._camera_profile()
@@ -360,14 +435,16 @@ class GeoFlyDock(QDockWidget):
             f'geom. GSD {calc["gsd_cm_px"]:.2f} cm/px | photo Δt ~{timing["interval_s"]:.1f} s'
             f'{self._tilt_text(calc)}'
         )
-        self._show_timing(profile, timing)
+        number, tightest = self._tightest_pass(profile)
+        where = f" in pass {number}" if len(self.passes) > 1 else ""
+        self._show_timing(profile, self._spacing_check(profile, tightest), where)
 
-    def _show_timing(self, profile, timing):
+    def _show_timing(self, profile, timing, where=""):
         self._suggested_speed = timing["suggested_speed_ms"]
         self._suggested_hover = timing["suggested_hover_s"]
         if timing["ok"]:
             self.lbl_timing.setText(
-                f'Camera OK: a photo every ~{timing["interval_s"]:.1f} s; '
+                f'Camera OK: a photo every ~{timing["interval_s"]:.1f} s{where}; '
                 f'{profile["mode"]} needs at least {timing["min_interval_s"]:.0f} s.'
             )
             self.lbl_timing.setStyleSheet("")
@@ -375,7 +452,7 @@ class GeoFlyDock(QDockWidget):
             self.btn_fix_hover.hide()
             return
         self.lbl_timing.setText(
-            f'⚠ Photos planned every ~{timing["interval_s"]:.1f} s, but {profile["mode"]} needs at least '
+            f'⚠ Photos planned every ~{timing["interval_s"]:.1f} s{where}, but {profile["mode"]} needs at least '
             f'{timing["min_interval_s"]:.0f} s between photos. They would fire late and land in the wrong places.'
         )
         self.lbl_timing.setStyleSheet("color: #b35c00;")
@@ -558,40 +635,38 @@ class GeoFlyDock(QDockWidget):
                 raise ValueError("Set the Home point.")
 
             profile = self._camera_profile()
-            calc = self._spacing(profile)
-            line_spacing = calc["line_spacing_m"]
-            photo_spacing = calc["photo_spacing_m"]
-            margins = self._margins(calc)
-            seg1, wp1 = generate_grid(self.polygon_metric, line_spacing, photo_spacing, self.angle.value(), 1, **margins)
-            segments = list(seg1)
-            waypoints = list(wp1)
-            if self.cross.isChecked():
-                seg2, wp2 = generate_grid(self.polygon_metric, line_spacing, photo_spacing, (self.angle.value() + 90.0) % 360.0, 2, **margins)
-                segments.extend(seg2)
-                waypoints = merge_waypoints(waypoints, wp2)
+            passes = [dict(p) for p in self.passes]
+            segments, waypoints = plan_passes(
+                self.polygon_metric, passes, profile, self._aspect(), self.margin.isChecked()
+            )
 
-            if self.terrain.isChecked():
-                dem = self._selected_dem()
-                if dem is None:
-                    raise ValueError("Select a DEM/DTM raster for terrain following.")
-                home_ground = apply_terrain(waypoints, dem, self.metric_crs, self.home_metric, self.altitude.value())
-            else:
-                home_ground = None
-                apply_constant_height(waypoints, self.altitude.value())
+            dem = self._selected_dem() if self.terrain.isChecked() else None
+            if self.terrain.isChecked() and dem is None:
+                raise ValueError("Select a DEM/DTM raster for terrain following.")
+            home_ground = None
+            for number, settings in enumerate(passes, start=1):
+                in_pass = [wp for wp in waypoints if wp["pass"] == number]
+                if dem is not None:
+                    home_ground = apply_terrain(in_pass, dem, self.metric_crs, self.home_metric, settings["altitude"])
+                else:
+                    apply_constant_height(in_pass, settings["altitude"])
             obstacle_report = self._apply_obstacles(waypoints)
 
             self.obstacle_report = obstacle_report
             self.segments = segments
             self.waypoints = waypoints
+            self.mission_passes = passes
             self._create_layers(home_ground)
             stats = mission_stats(waypoints, self.speed.value(), self.hover.value())
             photos = stats["photos"]
             dist = stats["distance_m"]
             flights = self._plan_flights()
+            gsd = " / ".join(f'{pass_spacing(p, profile, self._aspect())["gsd_cm_px"]:.2f}' for p in passes)
+            passes_txt = f"{len(passes)} passes | " if len(passes) > 1 else ""
             terrain_txt = f" | Home MSL {home_ground:.1f} m" if home_ground is not None else ""
             self.lbl_status.setText(
-                f'{profile["drone"]} / {profile["mode"]} | Mission: {len(waypoints)} waypoints | '
-                f'{photos} photos | {dist/1000:.2f} km | GSD {calc["gsd_cm_px"]:.2f} cm/px{terrain_txt}\n'
+                f'{profile["drone"]} / {profile["mode"]} | Mission: {passes_txt}{len(waypoints)} waypoints | '
+                f'{photos} photos | {dist/1000:.2f} km | GSD {gsd} cm/px{terrain_txt}\n'
                 f'{self._flights_text(flights)}{self._mission_timing_text()}{self._obstacles_text()}'
             )
             self.btn_export.setEnabled(True)
@@ -640,6 +715,8 @@ class GeoFlyDock(QDockWidget):
         try:
             if not self.waypoints:
                 raise ValueError("Generate a mission before exporting.")
+            if self.passes != self.mission_passes:
+                raise ValueError("The passes changed after the mission was generated. Generate it again before exporting.")
             profile = self._camera_profile()
             dji_profile = profile.get("dji_profile")
             if not dji_profile:
@@ -702,7 +779,7 @@ class GeoFlyDock(QDockWidget):
             data = export_points(self.waypoints, to_wgs)
             chunks = [data[f["start"]:f["end"] + 1] for f in flights]
             outputs = export_kmz(
-                path, data, self.altitude.value(), self.speed.value(), self.gimbal.value(),
+                path, data, self.mission_passes[0]["altitude"], self.speed.value(), self.mission_passes[0]["gimbal"],
                 dji_profile=dji_profile, hover_s=self.hover.value(), chunks=chunks,
             )
             QMessageBox.information(self, "GeoFly", "KMZ created:\n" + "\n".join(outputs))

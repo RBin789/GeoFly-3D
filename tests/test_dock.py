@@ -362,3 +362,75 @@ def test_edge_margin_and_tilt(dock):
 def test_near_horizon_tilt_is_explained(dock):
     dock.gimbal.setValue(-20)
     assert "mostly horizon" in dock.lbl_spacing.text()
+
+
+def pass_texts(dock):
+    return [dock.pass_list.item(i).text() for i in range(dock.pass_list.count())]
+
+
+def test_panel_starts_with_one_pass(dock):
+    assert pass_texts(dock) == ["1. 110 m, camera -90°, direction 0°"]
+    assert not dock.btn_remove_pass.isEnabled()
+
+
+def test_fields_follow_the_selected_pass(dock):
+    dock.altitude.setValue(60)
+    dock.add_pass()
+    dock.altitude.setValue(40)
+    dock.gimbal.setValue(-45)
+    dock.cross.setChecked(True)
+    assert pass_texts(dock) == ["1. 60 m, camera -90°, direction 0°", "2. 40 m, camera -45°, direction 0°, cross-grid"]
+    dock.pass_list.setCurrentRow(0)
+    assert (dock.altitude.value(), dock.gimbal.value(), dock.cross.isChecked()) == (60, -90, False)
+    dock.pass_list.setCurrentRow(1)
+    assert (dock.altitude.value(), dock.gimbal.value(), dock.cross.isChecked()) == (40, -45, True)
+    dock.remove_pass()
+    assert pass_texts(dock) == ["1. 60 m, camera -90°, direction 0°"]
+    assert dock.altitude.value() == 60 and dock.gimbal.value() == -90
+    dock.remove_pass()
+    assert dock.pass_list.count() == 1, "the last pass cannot be removed"
+
+
+def test_timing_checks_the_tightest_pass(dock):
+    select_camera(dock, "litox1_12")
+    dock.altitude.setValue(100)
+    dock.speed.setValue(4)
+    assert dock.lbl_timing.text().startswith("Camera OK")
+    dock.add_pass()
+    dock.altitude.setValue(20)
+    dock.pass_list.setCurrentRow(0)  # the problem is reported whichever pass is selected
+    assert dock.lbl_timing.text().startswith("⚠") and "in pass 2" in dock.lbl_timing.text()
+    dock.btn_fix_speed.click()
+    assert dock.lbl_timing.text().startswith("Camera OK")
+
+
+def test_two_passes_generate_and_export_as_one_mission(dock, tmp_path, monkeypatch):
+    import zipfile
+    import geofly_qgis.dock as dock_module
+    load_area(dock, altitude=100)
+    dock.add_pass()
+    dock.altitude.setValue(80)
+    dock.gimbal.setValue(-45)
+    dock.generate()
+    assert not dock.shown_messages
+    assert "2 passes" in dock.lbl_status.text() and "in 1 flight" in dock.lbl_status.text()
+    assert {(w["pass"], w["execute_h"], w["gimbal"]) for w in dock.waypoints} == {(1, 100.0, -90), (2, 80.0, -45)}
+    layer = [x for x in QgsProject.instance().mapLayers().values() if x.name() == "GeoFly - Waypoints"][0]
+    assert {(f["pass"], f["gimbal"]) for f in layer.getFeatures()} == {(1, -90), (2, -45)}
+
+    monkeypatch.setattr(dock_module.QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / "m.kmz"), ""))
+    monkeypatch.setattr(dock_module.QMessageBox, "question", lambda *a: dock_module.QMessageBox.StandardButton.Yes)
+    dock.export()
+    with zipfile.ZipFile(tmp_path / "m.kmz") as z:
+        text = z.read("wpmz/waylines.wpml").decode()
+    assert "<wpml:gimbalPitchRotateAngle>-90<" in text and "<wpml:gimbalPitchRotateAngle>-45<" in text
+
+
+def test_export_refuses_after_a_pass_changed(dock, monkeypatch):
+    import geofly_qgis.dock as dock_module
+    load_area(dock)
+    dock.generate()
+    dock.altitude.setValue(45)
+    monkeypatch.setattr(dock_module.QFileDialog, "getSaveFileName", lambda *a: pytest.fail("must not save"))
+    dock.export()
+    assert "passes changed" in dock.shown_messages[-1][1]

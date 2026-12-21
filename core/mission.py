@@ -50,8 +50,11 @@ def export_points(waypoints, to_wgs84):
     data = []
     for wp in waypoints:
         p = to_wgs84.transform(wp["point"])
-        data.append({
+        item = {
             "lon": p.x(), "lat": p.y(), "execute_h": float(wp["execute_h"]),
             "photo": bool(wp.get("photo")),
-        })
+        }
+        if "gimbal" in wp:
+            item["gimbal"] = wp["gimbal"]
+        data.append(item)
     return data

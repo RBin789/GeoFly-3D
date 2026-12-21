@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Several passes in one mission:** a list of passes, each with its own altitude, gimbal tilt, overlaps, direction and cross-grid, flown one after another. The camera turns to its new tilt between passes, written the way DJI Fly writes it. One-pass exports are unchanged. The waypoint layer gains `pass` and `gimbal`, and the lines layer `pass`.
+- Export now asks you to generate again if a pass changed after the mission was generated, instead of exporting the old route.
+- The flight-time estimate allows for steep height changes between waypoints.
 - **Tilted camera:** photo spacing, footprint and GSD now allow for the gimbal tilt, so the front overlap holds at any tilt from -90° to -30°. This slightly changes missions planned with a tilted camera; straight-down missions are unchanged.
 - **Fly past the edges:** optional margin outside the polygon so its edges are photographed about as well as the middle, including the extra run-up a tilted camera needs. Off by default.
 - **Obstacle clearance:** choose a DSM and a minimum clearance, and the route is raised wherever it passes too close to a roof, tree or other obstacle, checked along the whole path. Warns about areas the DSM does not cover, a Home that looks like a roof or tree, and unsafe ways from Home to the first waypoint, and suggests a return-to-home altitude. Off by default; with it off, exports are unchanged. The waypoint layer gains `clearance` and `raised_m`.
