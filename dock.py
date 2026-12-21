@@ -1,3 +1,4 @@
+import configparser
 import math
 import os
 
@@ -46,6 +47,16 @@ from .core.terrain import apply_constant_height, apply_terrain
 from .core.dji_exporter import export_kmz
 
 
+def plugin_version():
+    """Return the plugin version from metadata.txt, or an empty string if unavailable."""
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(os.path.join(os.path.dirname(__file__), "metadata.txt"), encoding="utf-8")
+        return parser.get("general", "version", fallback="").strip()
+    except configparser.Error:
+        return ""
+
+
 class GeoFlyDock(QDockWidget):
     def __init__(self, iface, parent=None):
         super().__init__("GeoFly QGIS", parent)
@@ -69,7 +80,9 @@ class GeoFlyDock(QDockWidget):
         root = QWidget()
         lay = QVBoxLayout(root)
 
-        intro = QLabel("v1.1.0 — selected polygon → grid → terrain → DJI KMZ")
+        version = plugin_version()
+        prefix = f"v{version} — " if version else ""
+        intro = QLabel(f"{prefix}selected polygon → grid → terrain → DJI KMZ")
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
