@@ -172,6 +172,13 @@ def apply_clearance(waypoints, surface, home_xy, clearance_m):
             for j in (i, min(i + 1, len(waypoints) - 1)):
                 heights[j] = max(heights[j], needed)
 
+    # Waypoints that share a "level" (an orbit) stay level: all rise as far as the highest.
+    levels = {}
+    for wp, height in zip(waypoints, heights):
+        if "level" in wp:
+            levels[wp["level"]] = max(height, levels.get(wp["level"], height))
+    heights = [max(h, levels.get(wp.get("level"), h)) for wp, h in zip(waypoints, heights)]
+
     def clearances(h):
         return [
             _leg_clearance(pieces, h[i], h[min(i + 1, len(h) - 1)], home_height)

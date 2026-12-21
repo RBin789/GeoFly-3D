@@ -13,7 +13,7 @@ estimates, not measurements of each phase.
 import math
 
 from .dji_exporter import MAX_WAYPOINTS_PER_KMZ
-from .flight import path_distance_m
+from .flight import path_seconds
 
 FLIGHT_TIME_DEFAULTS = {
     "takeoff_s": 20.0,     # motors on, lift off, mission start
@@ -67,8 +67,8 @@ def route_seconds(waypoints, speed_ms, hover_s=0, params=None):
     p = dict(FLIGHT_TIME_DEFAULTS, **(params or {}))
     photos = sum(1 for wp in waypoints if wp.get("photo"))
     return (
-        path_distance_m(waypoints) / max(0.1, speed_ms)
-        + sum(_height_delay(a, b, speed_ms, p) for a, b in zip(waypoints, waypoints[1:]))
+        path_seconds(waypoints, speed_ms)
+        + sum(_height_delay(a, b, a.get("speed", speed_ms), p) for a, b in zip(waypoints, waypoints[1:]))
         + photos * max(0, hover_s)
         + count_turns(waypoints) * p["turn_s"]
     )
