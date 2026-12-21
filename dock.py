@@ -1,16 +1,17 @@
+from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
     QFileDialog,
-    QFormLayout,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -87,19 +88,21 @@ class GeoFlyDock(QDockWidget):
         area_box = QGroupBox("1. Area and Home")
         area_lay = QGridLayout(area_box)
         self.lbl_area = QLabel("No polygon loaded")
+        self.lbl_area.setWordWrap(True)
         self.btn_area = QPushButton("Use selected polygon")
         self.btn_home = QPushButton("Set Home on map")
         self.btn_home_centroid = QPushButton("Home = centroid")
         self.lbl_home = QLabel("Home: not set")
-        area_lay.addWidget(self.btn_area, 0, 0, 1, 2)
-        area_lay.addWidget(self.lbl_area, 1, 0, 1, 2)
-        area_lay.addWidget(self.btn_home, 2, 0)
-        area_lay.addWidget(self.btn_home_centroid, 2, 1)
-        area_lay.addWidget(self.lbl_home, 3, 0, 1, 2)
+        self.lbl_home.setWordWrap(True)
+        area_lay.addWidget(self.btn_area, 0, 0)
+        area_lay.addWidget(self.lbl_area, 0, 1)
+        area_lay.addWidget(self.btn_home, 1, 0)
+        area_lay.addWidget(self.btn_home_centroid, 1, 1)
+        area_lay.addWidget(self.lbl_home, 2, 0, 1, 2)
         lay.addWidget(area_box)
 
-        param_box = QGroupBox("2. Drone, camera and flight parameters")
-        form = QFormLayout(param_box)
+        param_box = QGroupBox("2. Drone, camera and flight")
+        grid = QGridLayout(param_box)
         self.drone = QComboBox()
         for drone_name in DRONE_MODES.keys():
             self.drone.addItem(drone_name, drone_name)
@@ -110,51 +113,81 @@ class GeoFlyDock(QDockWidget):
         for aspect in ASPECT_RATIOS:
             self.aspect.addItem(aspect, aspect)
         self.aspect.setCurrentIndex(self.aspect.findData(DEFAULT_ASPECT))
-        self.aspect.setToolTip("Must match the photo format set in DJI Fly. 4:3 covers more ground per photo.")
-        self.altitude = QDoubleSpinBox(); self.altitude.setRange(10, 500); self.altitude.setValue(110); self.altitude.setSuffix(" m AGL")
+        self.aspect.setToolTip("Photo format: must match the one set in DJI Fly. 4:3 covers more ground per photo.")
+        self.altitude = QDoubleSpinBox(); self.altitude.setRange(10, 500); self.altitude.setValue(110); self.altitude.setSuffix(" m")
+        self.altitude.setToolTip("Altitude above ground (AGL).")
         self.front = QSpinBox(); self.front.setRange(0, 95); self.front.setValue(75); self.front.setSuffix(" %")
         self.side = QSpinBox(); self.side.setRange(0, 95); self.side.setValue(75); self.side.setSuffix(" %")
         self.angle = QDoubleSpinBox(); self.angle.setRange(0, 359.9); self.angle.setValue(0); self.angle.setSuffix("°")
+        self.angle.setToolTip("Direction of the flight lines, clockwise from north (N = 0°).")
         self.speed = QDoubleSpinBox(); self.speed.setDecimals(1); self.speed.setRange(MIN_SPEED_MS, 15); self.speed.setValue(6); self.speed.setSuffix(" m/s")
         self.hover = QSpinBox(); self.hover.setRange(0, MAX_HOVER_S); self.hover.setValue(0); self.hover.setSuffix(" s")
-        self.hover.setSpecialValueText("Off (fly through)")
-        self.hover.setToolTip("Hover this long at every photo waypoint, so the camera is ready for the next photo.")
+        self.hover.setSpecialValueText("Off")
+        self.hover.setToolTip("Hover this long at every photo waypoint, so the camera is ready for the next photo. Off = fly through.")
         self.gimbal = QSpinBox(); self.gimbal.setRange(-90, 60); self.gimbal.setValue(-90); self.gimbal.setSuffix("°")
         self.cross = QCheckBox("Cross-grid flight (+90°)")
-        form.addRow("Drone:", self.drone)
-        form.addRow("Camera / resolution:", self.camera_mode)
-        form.addRow("", self.lbl_camera_info)
-        form.addRow("Photo format:", self.aspect)
-        form.addRow("Altitude:", self.altitude)
-        form.addRow("Front overlap:", self.front)
-        form.addRow("Side overlap:", self.side)
-        form.addRow("Direction (N=0°):", self.angle)
-        form.addRow("Speed:", self.speed)
-        form.addRow("Hover at photos:", self.hover)
-        form.addRow("Gimbal:", self.gimbal)
-        form.addRow(self.cross)
+
+        def label(text):
+            lbl = QLabel(text)
+            lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            return lbl
+
+        # Two label/field pairs per row keep the panel short.
+        grid.addWidget(label("Drone:"), 0, 0)
+        grid.addWidget(self.drone, 0, 1, 1, 3)
+        grid.addWidget(label("Camera:"), 1, 0)
+        grid.addWidget(self.camera_mode, 1, 1)
+        grid.addWidget(label("Format:"), 1, 2)
+        grid.addWidget(self.aspect, 1, 3)
+        grid.addWidget(self.lbl_camera_info, 2, 0, 1, 4)
+        grid.addWidget(label("Altitude:"), 3, 0)
+        grid.addWidget(self.altitude, 3, 1)
+        grid.addWidget(label("Speed:"), 3, 2)
+        grid.addWidget(self.speed, 3, 3)
+        grid.addWidget(label("Front overlap:"), 4, 0)
+        grid.addWidget(self.front, 4, 1)
+        grid.addWidget(label("Side overlap:"), 4, 2)
+        grid.addWidget(self.side, 4, 3)
+        grid.addWidget(label("Direction:"), 5, 0)
+        grid.addWidget(self.angle, 5, 1)
+        grid.addWidget(label("Gimbal:"), 5, 2)
+        grid.addWidget(self.gimbal, 5, 3)
+        grid.addWidget(label("Hover:"), 6, 0)
+        grid.addWidget(self.hover, 6, 1)
+        grid.addWidget(self.cross, 6, 2, 1, 2)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
         lay.addWidget(param_box)
 
         terrain_box = QGroupBox("3. Terrain following")
-        terrain_form = QFormLayout(terrain_box)
+        terrain_lay = QGridLayout(terrain_box)
         self.terrain = QCheckBox("Keep constant AGL using raster")
         self.dem = QComboBox()
-        self.btn_refresh = QPushButton("Refresh raster list")
-        terrain_form.addRow(self.terrain)
-        terrain_form.addRow("DEM/DTM:", self.dem)
-        terrain_form.addRow(self.btn_refresh)
+        self.dem.setToolTip("Elevation raster (DEM/DTM) used for terrain following.")
+        self.btn_refresh = QPushButton("Refresh")
+        self.btn_refresh.setToolTip("Refresh the list of raster layers.")
+        terrain_lay.addWidget(self.terrain, 0, 0, 1, 3)
+        terrain_lay.addWidget(QLabel("DEM/DTM:"), 1, 0)
+        terrain_lay.addWidget(self.dem, 1, 1)
+        terrain_lay.addWidget(self.btn_refresh, 1, 2)
+        terrain_lay.setColumnStretch(1, 1)
         lay.addWidget(terrain_box)
 
         battery_box = QGroupBox("4. Battery")
-        battery_form = QFormLayout(battery_box)
+        battery_lay = QGridLayout(battery_box)
         self.battery = QSpinBox(); self.battery.setRange(5, 60); self.battery.setSuffix(" min")
         self.battery.setToolTip("Flight time of one full battery. Missions are split into flights that fit.")
         self.reserve = QSpinBox(); self.reserve.setRange(0, 50); self.reserve.setValue(DEFAULT_RESERVE_PCT); self.reserve.setSuffix(" %")
         self.reserve.setToolTip("Battery kept back for safety: wind, a go-around or a slow landing.")
         self.lbl_usable = QLabel("")
-        battery_form.addRow("Flight time per battery:", self.battery)
-        battery_form.addRow("Reserve:", self.reserve)
-        battery_form.addRow("", self.lbl_usable)
+        self.lbl_usable.setWordWrap(True)
+        battery_lay.addWidget(label("Per battery:"), 0, 0)
+        battery_lay.addWidget(self.battery, 0, 1)
+        battery_lay.addWidget(label("Reserve:"), 0, 2)
+        battery_lay.addWidget(self.reserve, 0, 3)
+        battery_lay.addWidget(self.lbl_usable, 1, 0, 1, 4)
+        battery_lay.setColumnStretch(1, 1)
+        battery_lay.setColumnStretch(3, 1)
         lay.addWidget(battery_box)
 
         self.lbl_spacing = QLabel("")
@@ -183,7 +216,13 @@ class GeoFlyDock(QDockWidget):
         self.lbl_status.setWordWrap(True)
         lay.addWidget(self.lbl_status)
         lay.addStretch(1)
-        self.setWidget(root)
+        # Scroll when the dock is shorter than the panel, so nothing is ever out of reach.
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidget(root)
+        self.setWidget(scroll)
 
         self.btn_area.clicked.connect(self.load_selected_polygon)
         self.btn_home.clicked.connect(self.start_home_capture)

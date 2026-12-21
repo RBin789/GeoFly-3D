@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Compact panel:** settings sit two to a row, and the panel scrolls when the window is shorter than it, so the bottom buttons are always reachable. Text size is unchanged.
 - **Photo format:** choose 4:3 or 16:9 to match DJI Fly; 16:9 shortens the footprint along the flight line, and spacing, overlap and GSD now follow it.
 - **Photo timing check:** each camera mode has a minimum time between photos (48/50 MP: 5 s, measured on the Lito X1; 12 MP: 2 s, estimated). The panel warns when photos are planned closer together, offers "Slow to …" and "Hover … s at each photo" fixes, flags short gaps after generating, and asks before exporting such a mission.
 - **Hover at photos:** optional whole-second hover at every photo waypoint (0–30 s, off by default), written like DJI Fly's own waypoint hover. With hover off, exported KMZ files are byte-for-byte unchanged.
