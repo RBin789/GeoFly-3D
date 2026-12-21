@@ -36,6 +36,7 @@ from .core.flight import (
 )
 from .core.cameras import (
     ASPECT_RATIOS,
+    BATTERY_MINUTES,
     CAMERA_PROFILES,
     DEFAULT_ASPECT,
     DRONE_MODES,
@@ -46,6 +47,7 @@ from .core.cameras import (
 from .core.terrain import apply_constant_height, apply_terrain
 from .core.dji_exporter import export_kmz
 from .core.layers import build_mission_layers
+from .core.flight_time import DEFAULT_RESERVE_PCT, plan_flights, usable_seconds
 from .core.mission import export_points, merge_waypoints, mission_stats
 from .core.photo_timing import MAX_HOVER_S, MIN_SPEED_MS, check_mission, check_spacing
 from .core.version import plugin_version
@@ -143,6 +145,18 @@ class GeoFlyDock(QDockWidget):
         terrain_form.addRow(self.btn_refresh)
         lay.addWidget(terrain_box)
 
+        battery_box = QGroupBox("4. Battery")
+        battery_form = QFormLayout(battery_box)
+        self.battery = QSpinBox(); self.battery.setRange(5, 60); self.battery.setSuffix(" min")
+        self.battery.setToolTip("Flight time of one full battery. Missions are split into flights that fit.")
+        self.reserve = QSpinBox(); self.reserve.setRange(0, 50); self.reserve.setValue(DEFAULT_RESERVE_PCT); self.reserve.setSuffix(" %")
+        self.reserve.setToolTip("Battery kept back for safety: wind, a go-around or a slow landing.")
+        self.lbl_usable = QLabel("")
+        battery_form.addRow("Flight time per battery:", self.battery)
+        battery_form.addRow("Reserve:", self.reserve)
+        battery_form.addRow("", self.lbl_usable)
+        lay.addWidget(battery_box)
+
         self.lbl_spacing = QLabel("")
         self.lbl_spacing.setWordWrap(True)
         lay.addWidget(self.lbl_spacing)
@@ -183,9 +197,12 @@ class GeoFlyDock(QDockWidget):
         for w in (self.altitude, self.front, self.side, self.speed, self.hover):
             w.valueChanged.connect(self.update_spacing_label)
         self.btn_fix_speed.clicked.connect(self.apply_suggested_speed)
+        self.battery.valueChanged.connect(self._update_usable_label)
+        self.reserve.valueChanged.connect(self._update_usable_label)
         self.btn_fix_hover.clicked.connect(self.apply_suggested_hover)
         self._refresh_camera_modes()
         self.update_spacing_label()
+        self._update_usable_label()
 
     def refresh_rasters(self):
         current = self.dem.currentData() if self.dem.count() else None
@@ -201,6 +218,8 @@ class GeoFlyDock(QDockWidget):
 
     def _refresh_camera_modes(self):
         drone_name = self.drone.currentData() or self.drone.currentText()
+        if drone_name in BATTERY_MINUTES:
+            self.battery.setValue(BATTERY_MINUTES[drone_name])
         previous = self.camera_mode.currentData() if self.camera_mode.count() else None
         self.camera_mode.blockSignals(True)
         self.camera_mode.clear()
@@ -281,6 +300,28 @@ class GeoFlyDock(QDockWidget):
     def apply_suggested_hover(self):
         if self._suggested_hover is not None:
             self.hover.setValue(self._suggested_hover)
+
+    def _usable_s(self):
+        return usable_seconds(self.battery.value(), self.reserve.value())
+
+    def _update_usable_label(self):
+        self.lbl_usable.setText(f"Plan with up to {self._usable_s() / 60.0:.1f} min per flight.")
+
+    def _plan_flights(self):
+        home = (self.home_metric.x(), self.home_metric.y())
+        return plan_flights(self.waypoints, home, self.speed.value(), self.hover.value(), self._usable_s())
+
+    def _flights_text(self, flights):
+        total = sum(f["seconds"] for f in flights) / 60.0
+        parts = ", ".join(f'{i}) {f["seconds"] / 60.0:.1f} min' for i, f in enumerate(flights, start=1))
+        text = f"~{total:.1f} min in {len(flights)} flight{'s' if len(flights) != 1 else ''}"
+        if len(flights) > 1:
+            text += f" ({parts})"
+        if any(not f["fits"] for f in flights):
+            text += "\n⚠ A single flight line is longer than one battery allows; reduce the area or raise the speed."
+        elif any(f["cut_line"] for f in flights):
+            text += "\n⚠ One flight line had to be split between batteries."
+        return text
 
     def _mission_timing(self):
         profile = self._camera_profile()
@@ -389,13 +430,12 @@ class GeoFlyDock(QDockWidget):
             stats = mission_stats(waypoints, self.speed.value(), self.hover.value())
             photos = stats["photos"]
             dist = stats["distance_m"]
-            mins = stats["minutes"]
-            parts = stats["kmz_parts"]
+            flights = self._plan_flights()
             terrain_txt = f" | Home MSL {home_ground:.1f} m" if home_ground is not None else ""
             self.lbl_status.setText(
                 f'{profile["drone"]} / {profile["mode"]} | Mission: {len(waypoints)} waypoints | '
-                f'{photos} photos | {dist/1000:.2f} km | ~{mins:.1f} min | {parts} KMZ | '
-                f'GSD {calc["gsd_cm_px"]:.2f} cm/px{terrain_txt}{self._mission_timing_text()}'
+                f'{photos} photos | {dist/1000:.2f} km | GSD {calc["gsd_cm_px"]:.2f} cm/px{terrain_txt}\n'
+                f'{self._flights_text(flights)}{self._mission_timing_text()}'
             )
             self.btn_export.setEnabled(True)
         except Exception as exc:
@@ -465,6 +505,19 @@ class GeoFlyDock(QDockWidget):
                 )
                 if answer != QMessageBox.StandardButton.Yes:
                     return
+            flights = self._plan_flights()
+            too_long = [i for i, f in enumerate(flights, start=1) if not f["fits"]]
+            if too_long:
+                answer = QMessageBox.question(
+                    self,
+                    "GeoFly — flight longer than the battery",
+                    f'Flight {", ".join(map(str, too_long))} is estimated to take longer than '
+                    f'{self._usable_s() / 60.0:.1f} min (battery less reserve).\n\nExport anyway?',
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
             path, _ = QFileDialog.getSaveFileName(self, "Save DJI KMZ", "GeoFly_QGIS_Mission.kmz", "KMZ (*.kmz)")
             if not path:
                 return
@@ -474,9 +527,10 @@ class GeoFlyDock(QDockWidget):
             wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
             to_wgs = QgsCoordinateTransform(self.metric_crs, wgs84, QgsProject.instance())
             data = export_points(self.waypoints, to_wgs)
+            chunks = [data[f["start"]:f["end"] + 1] for f in flights]
             outputs = export_kmz(
                 path, data, self.altitude.value(), self.speed.value(), self.gimbal.value(),
-                dji_profile=dji_profile, hover_s=self.hover.value(),
+                dji_profile=dji_profile, hover_s=self.hover.value(), chunks=chunks,
             )
             QMessageBox.information(self, "GeoFly", "KMZ created:\n" + "\n".join(outputs))
             self.lbl_status.setText(f"Export complete: {len(outputs)} KMZ file(s).")
