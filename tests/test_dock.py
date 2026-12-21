@@ -322,3 +322,43 @@ def test_changed_split_needs_a_new_check(dock, tmp_path, monkeypatch):
     monkeypatch.setattr(dock_module.QMessageBox, "question", lambda *a: dock_module.QMessageBox.StandardButton.Yes)
     dock.export()
     assert dock.shown_messages and "Generate the mission again" in dock.shown_messages[-1][1]
+
+
+def load_area(dock, altitude=40):
+    select_camera(dock, "litox1_12")
+    dock.iface.layer = polygon_layer()
+    dock.load_selected_polygon()
+    dock.altitude.setValue(altitude)
+    dock.speed.setValue(4)
+
+
+def flown_extent(dock):
+    ys = [w["point"].y() - Y0 for w in dock.waypoints]
+    return min(ys), max(ys)
+
+
+def test_edge_margin_is_off_by_default(dock):
+    load_area(dock)
+    dock.generate()
+    assert not dock.margin.isChecked()
+    assert flown_extent(dock) == pytest.approx((0, 200))
+    assert "outside the polygon" not in dock.lbl_spacing.text()
+
+
+def test_edge_margin_and_tilt(dock):
+    load_area(dock)
+    dock.gimbal.setValue(-45)
+    assert "photos land 40 m ahead" in dock.lbl_spacing.text()
+    assert 'Tick "Fly past the edges"' in dock.lbl_spacing.text()
+    dock.margin.setChecked(True)
+    assert "Flies up to 61 m outside the polygon" in dock.lbl_spacing.text()
+    assert 'Tick "Fly past' not in dock.lbl_spacing.text()
+    dock.generate()
+    assert not dock.shown_messages
+    low, high = flown_extent(dock)
+    assert low == pytest.approx(-61.4, abs=0.5) and high == pytest.approx(261.4, abs=0.5)
+
+
+def test_near_horizon_tilt_is_explained(dock):
+    dock.gimbal.setValue(-20)
+    assert "mostly horizon" in dock.lbl_spacing.text()

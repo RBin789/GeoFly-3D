@@ -72,6 +72,12 @@ A DSM can come from an earlier flight processed in WebODM (with `dsm` enabled), 
 
 > **Warning:** a DSM can miss power lines and thin branches, and shows nothing built or grown since it was made. Always look over the site before flying.
 
+## Tilted camera and edges
+
+**Photo spacing allows for the gimbal tilt.** The bottom of a tilted photo sees nearby ground that moves past quickly, so spacing is set there: consecutive photos share at least the front overlap across the whole frame. Line spacing does not change with tilt. Neighbouring lines face opposite ways, so photos looking the same way are two lines apart; for angled flights, use a higher side overlap or a cross-grid. The footprint and GSD shown for a tilted camera are those at the photo's centre. Above -30° the camera sees mostly horizon, so spacing is calculated as if it looked straight down.
+
+**Fly past the edges** (off by default) extends the flight outside the polygon so its edges are photographed about as well as the middle: by half the short side of a straight-down photo and, with a tilted camera, by starting each line further back, because the photos land ahead of the drone. The panel shows how far outside the polygon it flies; check that you may fly there. Holes in the polygon are never entered by a flight line.
+
 ## Photo timing
 
 The drone flies through waypoints without stopping (DJI Fly's default hover time is 0 s), and the camera needs a few seconds between photos: about **5 s in 48/50 MP** (measured on a DJI Lito X1) and an estimated **2 s in 12 MP**. If photos are planned closer together in time than that, they are taken late, land in the wrong places, and overlap drops.

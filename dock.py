@@ -41,6 +41,7 @@ from .core.cameras import (
     CAMERA_PROFILES,
     DEFAULT_ASPECT,
     DRONE_MODES,
+    SHALLOWEST_GROUND_DEG,
     image_size_px,
     profile_label,
     spacing_for_camera,
@@ -134,7 +135,13 @@ class GeoFlyDock(QDockWidget):
         self.hover.setSpecialValueText("Off")
         self.hover.setToolTip("Hover this long at every photo waypoint, so the camera is ready for the next photo. Off = fly through.")
         self.gimbal = QSpinBox(); self.gimbal.setRange(-90, 60); self.gimbal.setValue(-90); self.gimbal.setSuffix("°")
+        self.gimbal.setToolTip("Camera tilt: -90° looks straight down, -45° looks ahead and down. Photo spacing allows for it.")
         self.cross = QCheckBox("Cross-grid flight (+90°)")
+        self.margin = QCheckBox("Fly past the edges")
+        self.margin.setToolTip(
+            "Extend the flight outside the polygon so its edges are photographed about as well as the middle. "
+            "With a tilted camera, lines also start further back, because the photos land ahead of the drone."
+        )
 
         def label(text):
             lbl = QLabel(text)
@@ -164,6 +171,7 @@ class GeoFlyDock(QDockWidget):
         grid.addWidget(label("Hover:"), 6, 0)
         grid.addWidget(self.hover, 6, 1)
         grid.addWidget(self.cross, 6, 2, 1, 2)
+        grid.addWidget(self.margin, 7, 0, 1, 4)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
         lay.addWidget(param_box)
@@ -254,8 +262,9 @@ class GeoFlyDock(QDockWidget):
         self.drone.currentIndexChanged.connect(self._refresh_camera_modes)
         self.camera_mode.currentIndexChanged.connect(self.update_spacing_label)
         self.aspect.currentIndexChanged.connect(self.update_spacing_label)
-        for w in (self.altitude, self.front, self.side, self.speed, self.hover):
+        for w in (self.altitude, self.front, self.side, self.speed, self.hover, self.gimbal):
             w.valueChanged.connect(self.update_spacing_label)
+        self.margin.toggled.connect(self.update_spacing_label)
         self.btn_fix_speed.clicked.connect(self.apply_suggested_speed)
         self.battery.valueChanged.connect(self._update_usable_label)
         self.reserve.valueChanged.connect(self._update_usable_label)
@@ -306,8 +315,32 @@ class GeoFlyDock(QDockWidget):
 
     def _spacing(self, profile):
         return spacing_for_camera(
-            self.altitude.value(), self.front.value(), self.side.value(), profile, self._aspect()
+            self.altitude.value(), self.front.value(), self.side.value(), profile, self._aspect(),
+            self.gimbal.value(),
         )
+
+    def _margins(self, calc):
+        """Keyword arguments for generate_grid: none unless the edge margin is on."""
+        if not self.margin.isChecked():
+            return {}
+        return {"margin_m": calc["margin_m"], "look_ahead_m": calc["look_ahead_m"],
+                "end_early_m": calc["end_early_m"]}
+
+    def _tilt_text(self, calc):
+        text = ""
+        if self.gimbal.value() > SHALLOWEST_GROUND_DEG:
+            text += (
+                f"\n⚠ Above {SHALLOWEST_GROUND_DEG}° the camera sees mostly horizon, so spacing is "
+                f"calculated as if it looked straight down."
+            )
+        elif calc["look_ahead_m"] > 0:
+            text += f'\nTilted camera: photos land {calc["look_ahead_m"]:.0f} m ahead of the drone.'
+            if not self.margin.isChecked():
+                text += ' Tick "Fly past the edges" to cover the start of each line.'
+        if self.margin.isChecked():
+            reach = calc["margin_m"] + calc["look_ahead_m"]
+            text += f"\nFlies up to {reach:.0f} m outside the polygon. Check you may fly there."
+        return text
 
     def _spacing_check(self, profile, calc):
         return check_spacing(
@@ -325,6 +358,7 @@ class GeoFlyDock(QDockWidget):
             f'{calc["footprint_cross_m"]:.1f} × {calc["footprint_along_m"]:.1f} m | '
             f'lines {calc["line_spacing_m"]:.1f} m | photos {calc["photo_spacing_m"]:.1f} m | '
             f'geom. GSD {calc["gsd_cm_px"]:.2f} cm/px | photo Δt ~{timing["interval_s"]:.1f} s'
+            f'{self._tilt_text(calc)}'
         )
         self._show_timing(profile, timing)
 
@@ -527,11 +561,12 @@ class GeoFlyDock(QDockWidget):
             calc = self._spacing(profile)
             line_spacing = calc["line_spacing_m"]
             photo_spacing = calc["photo_spacing_m"]
-            seg1, wp1 = generate_grid(self.polygon_metric, line_spacing, photo_spacing, self.angle.value(), 1)
+            margins = self._margins(calc)
+            seg1, wp1 = generate_grid(self.polygon_metric, line_spacing, photo_spacing, self.angle.value(), 1, **margins)
             segments = list(seg1)
             waypoints = list(wp1)
             if self.cross.isChecked():
-                seg2, wp2 = generate_grid(self.polygon_metric, line_spacing, photo_spacing, (self.angle.value() + 90.0) % 360.0, 2)
+                seg2, wp2 = generate_grid(self.polygon_metric, line_spacing, photo_spacing, (self.angle.value() + 90.0) % 360.0, 2, **margins)
                 segments.extend(seg2)
                 waypoints = merge_waypoints(waypoints, wp2)
 
