@@ -9,6 +9,7 @@
 - No change to flight maths or to the content of exported KMZ files.
 - Added a test suite (`./run_tests.sh`), including golden copies of the exported KMZ files.
 - Moved mission statistics, layer building and export preparation out of the panel into `core/` (same behaviour).
+- Fixed: setting Home on the map before loading a polygon left Home unusable ("Set the Home point").
 
 ## 1.2.2 — 2026-10-14
 

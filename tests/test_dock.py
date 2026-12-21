@@ -94,3 +94,13 @@ def test_generate_creates_layers_and_enables_export(dock, project):
     assert len(dock.waypoints) > count_single
     assert len(project.mapLayers()) == 3  # old layers replaced, not duplicated
 
+
+def test_home_set_on_map_before_polygon_is_usable(dock):
+    """Regression: clicking Home before loading a polygon used to leave Home without a metric position."""
+    dock._home_clicked(QgsPointXY(X0 + 10, Y0 + 10), None)
+    dock.iface.layer = polygon_layer()
+    dock.load_selected_polygon()
+    assert dock.home_metric is not None
+    assert dock.home_metric.x() == pytest.approx(X0 + 10)
+    dock.generate()
+    assert dock.btn_export.isEnabled(), dock.lbl_status.text()

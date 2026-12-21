@@ -227,6 +227,9 @@ class GeoFlyDock(QDockWidget):
         self.lbl_status.setText("Polygon loaded. Set the Home point and generate the mission.")
         if self.home_project is None:
             self.set_home_centroid()
+        else:
+            # Home was set on the map earlier: express it in the new polygon's metric CRS.
+            self.home_metric = transform_point(self.home_project, QgsProject.instance().crs(), self.metric_crs)
 
     def start_home_capture(self):
         self._previous_map_tool = self.canvas.mapTool()
