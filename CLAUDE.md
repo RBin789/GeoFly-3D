@@ -35,6 +35,7 @@ Working rules for this repository (a fork of GeoFly-QGIS, a QGIS plugin).
 - `dock.py`: the panel. Keep logic in `core/`, where it can be tested without the panel.
 - `core/cameras.py`: camera profiles, spacing, footprint, GSD, tilt.
 - `core/flight.py`: one grid of flight lines. `core/passes.py`: several passes joined into one route.
+- `core/orbits.py`: level circles around a building, facing its centre.
 - `core/terrain.py`: terrain following from a DEM/DTM. `core/clearance.py`: raising the route over obstacles in a DSM.
 - `core/photo_timing.py`: time between photos. `core/flight_time.py`: flight time and battery-sized flights.
 - `core/dji_exporter.py`: the KMZ files. `core/layers.py`: the QGIS layers.
@@ -43,6 +44,7 @@ Working rules for this repository (a fork of GeoFly-QGIS, a QGIS plugin).
 
 - KMZ heights (`executeHeight`) are relative to the take-off point, not the ground. Everything is measured from Home, so Home must be the real take-off point.
 - Waypoints carry `point` (metric CRS), `execute_h`, `photo`, `grid`, `row`, `pass` and `gimbal`. Flights are split only where `grid` or `row` changes, so every flight line needs its own pair.
+- Orbit waypoints also carry `poi`, `speed` (for the leg that leaves the waypoint) and `level` (the obstacle check raises waypoints that share it together).
 - DJI Fly allows 200 waypoints per file.
 - The Lito X1 flies through waypoints without stopping, even though the KMZ asks it to stop. Use hover to make it wait.
 - In the native KMZ, `<coordinates>` is longitude,latitude but `waypointPoiPoint` is latitude,longitude,altitude.

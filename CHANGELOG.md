@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Orbits around a building:** level circles with the camera always facing the building's centre, added to the pass list with their own height, radius, gimbal tilt and photo angle. Choose the building by clicking it or from its outline. Orbits use the obstacle check, photo timing, battery split and waypoint limit, and slow down on their own when the camera needs it. Not available for the Mini 4 Pro. Missions without orbits are exported exactly as before.
 - **Several passes in one mission:** a list of passes, each with its own altitude, gimbal tilt, overlaps, direction and cross-grid, flown one after another. The camera turns to its new tilt between passes, written the way DJI Fly writes it. One-pass exports are unchanged. The waypoint layer gains `pass` and `gimbal`, and the lines layer `pass`.
 - Export now asks you to generate again if a pass changed after the mission was generated, instead of exporting the old route.
 - The flight-time estimate allows for steep height changes between waypoints.
