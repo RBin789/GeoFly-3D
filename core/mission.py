@@ -3,7 +3,7 @@
 import math
 
 from .dji_exporter import MAX_WAYPOINTS_PER_KMZ
-from .flight import path_distance_m
+from .flight import path_distance_m, path_seconds
 
 DUPLICATE_TOLERANCE_M = 0.05
 
@@ -31,7 +31,7 @@ def mission_stats(waypoints, speed_ms, hover_s=0):
     """
     photos = sum(1 for w in waypoints if w.get("photo"))
     distance_m = path_distance_m(waypoints)
-    seconds = distance_m / max(0.1, speed_ms) + photos * max(0, hover_s)
+    seconds = path_seconds(waypoints, speed_ms) + photos * max(0, hover_s)
     return {
         "waypoints": len(waypoints),
         "photos": photos,
@@ -56,5 +56,11 @@ def export_points(waypoints, to_wgs84):
         }
         if "gimbal" in wp:
             item["gimbal"] = wp["gimbal"]
+        if "speed" in wp:
+            item["speed"] = wp["speed"]
+        if "poi" in wp:
+            # DJI Fly gave the point the same height as the waypoint that faces it.
+            poi = to_wgs84.transform(wp["poi"])
+            item["poi"] = {"lon": poi.x(), "lat": poi.y(), "h": item["execute_h"]}
         data.append(item)
     return data

@@ -28,6 +28,7 @@ Contact: **arminipitolas@gmail.com**
   - speed;
   - gimbal pitch.
 - Single-grid or **cross-grid (+90°)** flight.
+- **Orbits** around a building, with the camera facing its centre.
 - Calculation of **camera footprint, line spacing, photo spacing and estimated GSD**, for **4:3 or 16:9** photos.
 - **Photo timing check:** warns when photos are planned closer together than the camera can take them, and offers to slow down or hover at each photo.
 - Profiles available in the selector:
@@ -81,6 +82,24 @@ Speed, hover, photo format and **Fly past the edges** apply to every pass. The p
 In the KMZ, the camera turns to its new tilt on the way to the next pass, written the way DJI Fly writes a gimbal change. A mission with one pass is exported exactly as before.
 
 > Try a new multi-pass mission somewhere open first, and check that the camera tilts between passes.
+
+## Orbits around a building
+
+Orbits are level circles around one building, with the camera always facing its centre, so that the walls are photographed properly. They are flown in the same mission as the grid passes, or on their own without a polygon.
+
+1. In **3. Passes**, click **Add orbits** and give the building's height. Three orbits are added, for example at 30, 18 and 8 m for an 11 m house. After that, the button adds one more at a time.
+2. Select an orbit, then **Click building** (its centre) or **Use selected outline**. An outline also sets every radius to pass 12 m from the building's corners. The radius counts from the centre, not from the walls.
+3. Adjust height, radius, gimbal and photo angle (10° gives 36 photos per orbit).
+
+- **Order:** grids first, then orbits from the highest to the lowest, each starting at the point nearest Home. After the grids, the drone comes down beside the building, not across it. Keep Home outside the circles.
+- **Heights** are above Home, or above the ground at the building when terrain following is on.
+- **Speed:** photos on an orbit are close together, so orbits fly slower than the grids when the camera needs it (about 1.2 m/s for 20 m and 12 MP).
+- **Obstacles:** the check covers orbits too. An orbit stays level, so one tall tree raises the whole circle, and the camera is tilted to face the same spot. The clearance also counts from bare ground: with 10 m, nothing flies below 10 m. The panel says which orbits were raised, and warns when two end up at the same height.
+- **Drones:** not available for the Mini 4 Pro, because how its file format faces a point has not been confirmed.
+
+In the KMZ, "face a point" is written the way DJI Fly writes it. Missions without orbits are exported exactly as before.
+
+> **Orbits have not been flown yet.** Try one orbit in the open, together with a small grid, before flying near a building. Check that the camera keeps facing the centre and that the speed changes.
 
 ## Tilted camera and edges
 

@@ -1,3 +1,5 @@
+import math
+
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
@@ -8,6 +10,7 @@ from qgis.PyQt.QtWidgets import (
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QListWidget,
     QMessageBox,
@@ -54,13 +57,31 @@ from .core.clearance import (
     check_flight_starts,
     return_height,
 )
-from .core.dji_exporter import export_kmz
+from .core.dji_exporter import ORBITS_UNSUPPORTED, export_kmz, supports_orbits
 from .core.layers import build_mission_layers
 from .core.flight_time import DEFAULT_RESERVE_PCT, plan_flights, usable_seconds
 from .core.mission import export_points, mission_stats
+from .core.orbits import (
+    DEFAULT_RADIUS_M,
+    ORBIT_KEYS,
+    WALL_DISTANCE_M,
+    apply_orbit_heights,
+    default_orbits,
+    is_orbit,
+    orbit_speed_ms,
+    orbit_warnings,
+    outline_centre_and_reach,
+    photo_count,
+    photo_gap_m,
+    reaim_raised_orbits,
+    reaimed_gimbal,
+    set_orbit_speeds,
+)
 from .core.passes import PASS_KEYS, pass_label, pass_spacing, plan_passes
 from .core.photo_timing import MAX_HOVER_S, MIN_SPEED_MS, check_mission, check_spacing
 from .core.version import plugin_version
+
+WEB_MERCATOR = ("EPSG:3857", "EPSG:900913")
 
 
 class GeoFlyDock(QDockWidget):
@@ -84,6 +105,9 @@ class GeoFlyDock(QDockWidget):
         self.obstacle_report = None
         self.passes = []
         self.mission_passes = []
+        self.building = None         # (point or outline geometry, its CRS)
+        self.building_height = None
+        self.raised_orbits = []
         self._build_ui()
         self.refresh_rasters()
 
@@ -170,28 +194,78 @@ class GeoFlyDock(QDockWidget):
         pass_box = QGroupBox("3. Passes")
         pass_grid = QGridLayout(pass_box)
         self.pass_list = QListWidget()
-        self.pass_list.setToolTip("Passes are flown in this order, in one mission. The settings below are those of the selected pass.")
+        self.pass_list.setToolTip(
+            "All passes are flown in one mission: grids in this order, then orbits from the highest to the lowest. "
+            "The settings below are those of the selected pass."
+        )
         self.pass_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.btn_add_pass = QPushButton("Add pass")
-        self.btn_add_pass.setToolTip("Add a copy of the selected pass, then change its settings below.")
-        self.btn_remove_pass = QPushButton("Remove pass")
-        pass_grid.addWidget(self.pass_list, 0, 0, 1, 4)
+        self.btn_add_pass.setToolTip("Add a copy of the selected grid pass, then change its settings below.")
+        self.btn_add_orbit = QPushButton("Add orbits")
+        self.btn_add_orbit.setToolTip("Circle a building with the camera facing its centre, to photograph its walls.")
+        self.btn_remove_pass = QPushButton("Remove")
+        pass_grid.addWidget(self.pass_list, 0, 0, 1, 6)
         pass_grid.addWidget(self.btn_add_pass, 1, 0, 1, 2)
-        pass_grid.addWidget(self.btn_remove_pass, 1, 2, 1, 2)
-        pass_grid.addWidget(label("Altitude:"), 2, 0)
-        pass_grid.addWidget(self.altitude, 2, 1)
-        pass_grid.addWidget(label("Gimbal:"), 2, 2)
-        pass_grid.addWidget(self.gimbal, 2, 3)
-        pass_grid.addWidget(label("Front overlap:"), 3, 0)
-        pass_grid.addWidget(self.front, 3, 1)
-        pass_grid.addWidget(label("Side overlap:"), 3, 2)
-        pass_grid.addWidget(self.side, 3, 3)
-        pass_grid.addWidget(label("Direction:"), 4, 0)
-        pass_grid.addWidget(self.angle, 4, 1)
-        pass_grid.addWidget(self.cross, 4, 2, 1, 2)
-        pass_grid.addWidget(self.margin, 5, 0, 1, 4)
-        pass_grid.setColumnStretch(1, 1)
-        pass_grid.setColumnStretch(3, 1)
+        pass_grid.addWidget(self.btn_add_orbit, 1, 2, 1, 2)
+        pass_grid.addWidget(self.btn_remove_pass, 1, 4, 1, 2)
+
+        def field_grid():
+            # Shown for one kind of pass and hidden for the other, so the panel stays short.
+            widget = QWidget()
+            fields = QGridLayout(widget)
+            fields.setContentsMargins(0, 0, 0, 0)
+            fields.setColumnStretch(1, 1)
+            fields.setColumnStretch(3, 1)
+            return widget, fields
+
+        self.grid_fields, fields = field_grid()
+        fields.addWidget(label("Altitude:"), 0, 0)
+        fields.addWidget(self.altitude, 0, 1)
+        fields.addWidget(label("Gimbal:"), 0, 2)
+        fields.addWidget(self.gimbal, 0, 3)
+        fields.addWidget(label("Front overlap:"), 1, 0)
+        fields.addWidget(self.front, 1, 1)
+        fields.addWidget(label("Side overlap:"), 1, 2)
+        fields.addWidget(self.side, 1, 3)
+        fields.addWidget(label("Direction:"), 2, 0)
+        fields.addWidget(self.angle, 2, 1)
+        fields.addWidget(self.cross, 2, 2, 1, 2)
+        fields.addWidget(self.margin, 3, 0, 1, 4)
+        pass_grid.addWidget(self.grid_fields, 2, 0, 1, 6)
+
+        self.orbit_height = QDoubleSpinBox(); self.orbit_height.setRange(3, 500); self.orbit_height.setSuffix(" m")
+        self.orbit_height.setToolTip(
+            "Height above Home, or above the ground at the building when terrain following is on. Orbits are level."
+        )
+        self.orbit_radius = QDoubleSpinBox(); self.orbit_radius.setRange(3, 500); self.orbit_radius.setSuffix(" m")
+        self.orbit_radius.setToolTip("Distance from the building's centre, not from its walls.")
+        self.orbit_gimbal = QSpinBox(); self.orbit_gimbal.setRange(-90, 30); self.orbit_gimbal.setSuffix("°")
+        self.orbit_gimbal.setToolTip("Camera tilt: 0° looks level at the walls, -90° straight down.")
+        self.orbit_step = QSpinBox(); self.orbit_step.setRange(3, 45); self.orbit_step.setSuffix("°")
+        self.orbit_step.setToolTip("Angle between photos: 10° gives 36 photos per orbit. Smaller means more overlap.")
+        self.lbl_building = QLabel("")
+        self.lbl_building.setWordWrap(True)
+        self.btn_building = QPushButton("Click building")
+        self.btn_building.setToolTip("Click the building's centre on the map. All orbits circle the same building.")
+        self.btn_outline = QPushButton("Use selected outline")
+        self.btn_outline.setToolTip(
+            "Use the selected polygon as the building's outline. Sets every orbit's radius to pass "
+            f"{WALL_DISTANCE_M:.0f} m from its corners, and tilts the cameras to match."
+        )
+        self.orbit_fields, fields = field_grid()
+        fields.addWidget(self.lbl_building, 0, 0, 1, 4)
+        fields.addWidget(self.btn_building, 1, 0, 1, 2)
+        fields.addWidget(self.btn_outline, 1, 2, 1, 2)
+        fields.addWidget(label("Height:"), 2, 0)
+        fields.addWidget(self.orbit_height, 2, 1)
+        fields.addWidget(label("Gimbal:"), 2, 2)
+        fields.addWidget(self.orbit_gimbal, 2, 3)
+        fields.addWidget(label("Radius:"), 3, 0)
+        fields.addWidget(self.orbit_radius, 3, 1)
+        fields.addWidget(label("Photo every:"), 3, 2)
+        fields.addWidget(self.orbit_step, 3, 3)
+        self.orbit_fields.hide()
+        pass_grid.addWidget(self.orbit_fields, 3, 0, 1, 6)
         lay.addWidget(pass_box)
 
         terrain_box = QGroupBox("4. Terrain and obstacles")
@@ -286,6 +360,12 @@ class GeoFlyDock(QDockWidget):
             w.valueChanged.connect(self._pass_edited)
         self.cross.toggled.connect(self._pass_edited)
         self.pass_list.currentRowChanged.connect(self._pass_selected)
+        for w in (self.orbit_height, self.orbit_radius, self.orbit_gimbal, self.orbit_step):
+            w.valueChanged.connect(self._pass_edited)
+        self.btn_add_orbit.clicked.connect(self.add_orbits)
+        self.btn_building.clicked.connect(self.start_building_capture)
+        self.btn_outline.clicked.connect(self.use_selected_outline)
+        self._update_building_label()
         self.btn_add_pass.clicked.connect(self.add_pass)
         self.btn_remove_pass.clicked.connect(self.remove_pass)
         self.passes = [self._pass_from_controls()]
@@ -355,14 +435,18 @@ class GeoFlyDock(QDockWidget):
         lines = min(5, len(self.passes))
         self.pass_list.setFixedHeight(lines * self.pass_list.sizeHintForRow(0) + 2 * self.pass_list.frameWidth() + 2)
         self.btn_remove_pass.setEnabled(len(self.passes) > 1)
+        self.btn_add_orbit.setText("Add orbit" if self._has_orbits() else "Add orbits")
         self._pass_selected(row)
 
     def _pass_selected(self, row):
         if not 0 <= row < len(self.passes):
             return
         settings = dict(self.passes[row])
-        for key in PASS_KEYS:
-            widget = getattr(self, key)
+        orbit = is_orbit(settings)
+        self.grid_fields.setVisible(not orbit)
+        self.orbit_fields.setVisible(orbit)
+        for key in ORBIT_KEYS if orbit else PASS_KEYS:
+            widget = getattr(self, f"orbit_{key}" if orbit else key)
             widget.blockSignals(True)
             if key == "cross":
                 widget.setChecked(settings[key])
@@ -374,14 +458,125 @@ class GeoFlyDock(QDockWidget):
     def _pass_edited(self, *_):
         row = self.pass_list.currentRow()
         if 0 <= row < len(self.passes):
-            self.passes[row] = self._pass_from_controls()
+            orbit = is_orbit(self.passes[row])
+            self.passes[row] = self._orbit_from_controls() if orbit else self._pass_from_controls()
             self.pass_list.item(row).setText(pass_label(row + 1, self.passes[row]))
         self.update_spacing_label()
 
     def add_pass(self):
+        # Grids stay above orbits in the list, because they are flown first.
         row = max(0, self.pass_list.currentRow())
-        self.passes.insert(row + 1, dict(self.passes[row]))
+        if is_orbit(self.passes[row]):
+            row = sum(1 for p in self.passes if not is_orbit(p)) - 1
+        new = dict(self.passes[row]) if row >= 0 else self._pass_from_controls()
+        self.passes.insert(row + 1, new)
         self._show_passes(row + 1)
+
+    def _has_orbits(self):
+        return any(is_orbit(p) for p in self.passes)
+
+    def _orbit_from_controls(self):
+        return {key: getattr(self, f"orbit_{key}").value() for key in ORBIT_KEYS}
+
+    def add_orbits(self):
+        """Add the first three orbits, sized for the building; after that, a copy of one at a time."""
+        if self._has_orbits():
+            row = self.pass_list.currentRow()
+            if not (0 <= row < len(self.passes) and is_orbit(self.passes[row])):
+                row = len(self.passes) - 1
+            self.passes.insert(row + 1, dict(self.passes[row]))
+            self._show_passes(row + 1)
+            return
+        height, ok = QInputDialog.getDouble(
+            self, "GeoFly — orbits", "Height of the building, up to the top of its roof (m):",
+            self.building_height or 8.0, 2.0, 200.0, 1,
+        )
+        if not ok:
+            return
+        self.building_height = height
+        _, reach = self._building_metric()
+        first = len(self.passes)
+        self.passes.extend(default_orbits(height, self._outline_radius(reach) if reach else DEFAULT_RADIUS_M))
+        self._show_passes(first)
+        text = "Three orbits added."
+        if self.building is None:
+            text += " Now choose the building."
+        if height > 15:
+            text += " For a building this tall, add another orbit lower down to see the foot of the walls."
+        self.lbl_status.setText(text)
+
+    @staticmethod
+    def _outline_radius(reach):
+        return float(math.ceil(reach + WALL_DISTANCE_M))
+
+    def _building_metric(self):
+        """(centre, distance to the farthest corner) in the metric CRS; the distance is None for a clicked point."""
+        if self.building is None or self.metric_crs is None:
+            return None, None
+        geom, crs = self.building
+        geom = transform_geometry(geom, crs, self.metric_crs)
+        if geom.type() == Qgis.GeometryType.Point:
+            return QgsPointXY(geom.asPoint()), None
+        return outline_centre_and_reach(geom)
+
+    def _set_building(self, geom, crs):
+        self.building = (QgsGeometry(geom), crs)
+        self._use_true_metres()
+        self._forget_mission()
+        self._update_building_label()
+        self.lbl_status.setText("Building set.")
+
+    def _update_building_label(self):
+        centre, reach = self._building_metric()
+        if centre is None:
+            self.lbl_building.setText("Building: not chosen")
+        elif reach is None:
+            self.lbl_building.setText("Building: centre clicked on the map")
+        else:
+            self.lbl_building.setText(f"Building: outline, corners up to {reach:.1f} m from its centre")
+
+    def _forget_mission(self):
+        """The generated mission no longer matches the settings: it must be generated again before export."""
+        self.waypoints = []
+        self.btn_export.setEnabled(False)
+
+    def _use_true_metres(self):
+        """Give orbits a CRS whose metres are real.
+
+        Web Mercator counts as metric, but its metres shrink away from the equator, which
+        would bring an orbit closer to the walls than the radius asked for.
+        """
+        if self.metric_crs is not None and self.metric_crs.authid() not in WEB_MERCATOR:
+            return
+        wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+        geom, crs = self.building
+        old, self.metric_crs = self.metric_crs, metric_crs_for_geometry(transform_geometry(geom, crs, wgs84), wgs84)
+        if self.source_geom is not None:
+            self.polygon_metric = transform_geometry(self.source_geom, self.source_crs, self.metric_crs)
+        if self.home_metric is not None:
+            self.home_metric = transform_point(self.home_metric, old, self.metric_crs)
+        elif self.home_project is not None:
+            self.home_metric = transform_point(self.home_project, QgsProject.instance().crs(), self.metric_crs)
+
+    def use_selected_outline(self):
+        selected = self._selected_polygon()
+        if selected is None:
+            return
+        geom, layer, _ = selected
+        self._set_building(geom, layer.crs())
+        radius = self._outline_radius(self._building_metric()[1])
+        for p in self.passes:
+            if is_orbit(p):
+                p["gimbal"] = reaimed_gimbal(p["gimbal"], p["radius"], new_radius=radius)
+                p["radius"] = radius
+        self._show_passes(max(0, self.pass_list.currentRow()))
+
+    def start_building_capture(self):
+        self._capture_point(self._building_clicked, "Click the centre of the building on the map.")
+
+    def _building_clicked(self, point, button):
+        self._restore_map_tool()
+        self._set_building(QgsGeometry.fromPointXY(QgsPointXY(point)), QgsProject.instance().crs())
 
     def remove_pass(self):
         row = self.pass_list.currentRow()
@@ -405,7 +600,8 @@ class GeoFlyDock(QDockWidget):
             if not self.margin.isChecked():
                 text += ' Tick "Fly past the edges" to cover the start of each line.'
         if self.margin.isChecked():
-            spacings = [pass_spacing(p, self._camera_profile(), self._aspect()) for p in self.passes]
+            grids = [p for p in self.passes if not is_orbit(p)]
+            spacings = [pass_spacing(p, self._camera_profile(), self._aspect()) for p in grids]
             reach = max(s["margin_m"] + s["look_ahead_m"] for s in spacings)
             text += f"\nFlies up to {reach:.0f} m outside the polygon. Check you may fly there."
         return text
@@ -417,27 +613,53 @@ class GeoFlyDock(QDockWidget):
         )
 
     def _tightest_pass(self, profile):
-        """(number, spacing) of the pass with the closest photos: speed and hover are shared, so it decides."""
-        spacings = [pass_spacing(p, profile, self._aspect()) for p in self.passes]
-        index = min(range(len(spacings)), key=lambda i: spacings[i]["photo_spacing_m"])
-        return index + 1, spacings[index]
+        """(number, photo timing) of the pass whose photos follow each other fastest."""
+        timings = [
+            self._orbit_timing(profile, p) if is_orbit(p)
+            else self._spacing_check(profile, pass_spacing(p, profile, self._aspect()))
+            for p in self.passes
+        ]
+        index = min(range(len(timings)), key=lambda i: timings[i]["interval_s"])
+        return index + 1, timings[index]
+
+    def _orbit_speed(self, profile, orbit):
+        return orbit_speed_ms(orbit, self.speed.value(), self.hover.value(), profile["min_photo_interval_s"])
+
+    def _orbit_timing(self, profile, orbit):
+        return check_spacing(
+            photo_gap_m(orbit), self._orbit_speed(profile, orbit), self.hover.value(), profile["min_photo_interval_s"]
+        )
+
+    def _orbit_text(self, profile, orbit):
+        photos, gap = photo_count(orbit["step"]), photo_gap_m(orbit)
+        speed = self._orbit_speed(profile, orbit)
+        minutes = photos * (gap / speed + self.hover.value()) / 60.0
+        slowed = " (slowed for the camera)" if speed < self.speed.value() else ""
+        text = f"Orbit: {photos} photos, {gap:.1f} m apart | flown at {speed:.1f} m/s{slowed} | ~{minutes:.1f} min"
+        if not supports_orbits(profile["dji_profile"]):
+            text += f"\n⚠ {ORBITS_UNSUPPORTED}"
+        return text
 
     def update_spacing_label(self):
         profile = self._camera_profile()
-        calc = self._spacing(profile)
         width, height = image_size_px(profile, self._aspect())
         self.lbl_camera_info.setText(f'{profile["note"]} | {width}×{height} px ({self._aspect()})')
-        timing = self._spacing_check(profile, calc)
-        self.lbl_spacing.setText(
-            f'{profile["drone"]} — {profile["mode"]}: footprint '
-            f'{calc["footprint_cross_m"]:.1f} × {calc["footprint_along_m"]:.1f} m | '
-            f'lines {calc["line_spacing_m"]:.1f} m | photos {calc["photo_spacing_m"]:.1f} m | '
-            f'geom. GSD {calc["gsd_cm_px"]:.2f} cm/px | photo Δt ~{timing["interval_s"]:.1f} s'
-            f'{self._tilt_text(calc)}'
-        )
+        row = self.pass_list.currentRow()
+        if 0 <= row < len(self.passes) and is_orbit(self.passes[row]):
+            self.lbl_spacing.setText(self._orbit_text(profile, self.passes[row]))
+        else:
+            calc = self._spacing(profile)
+            timing = self._spacing_check(profile, calc)
+            self.lbl_spacing.setText(
+                f'{profile["drone"]} — {profile["mode"]}: footprint '
+                f'{calc["footprint_cross_m"]:.1f} × {calc["footprint_along_m"]:.1f} m | '
+                f'lines {calc["line_spacing_m"]:.1f} m | photos {calc["photo_spacing_m"]:.1f} m | '
+                f'geom. GSD {calc["gsd_cm_px"]:.2f} cm/px | photo Δt ~{timing["interval_s"]:.1f} s'
+                f'{self._tilt_text(calc)}'
+            )
         number, tightest = self._tightest_pass(profile)
         where = f" in pass {number}" if len(self.passes) > 1 else ""
-        self._show_timing(profile, self._spacing_check(profile, tightest), where)
+        self._show_timing(profile, tightest, where)
 
     def _show_timing(self, profile, timing, where=""):
         self._suggested_speed = timing["suggested_speed_ms"]
@@ -500,29 +722,35 @@ class GeoFlyDock(QDockWidget):
         profile = self._camera_profile()
         return check_mission(self.waypoints, self.speed.value(), self.hover.value(), profile["min_photo_interval_s"])
 
-    def load_selected_polygon(self):
+    def _selected_polygon(self):
+        """(geometry, layer, feature id) of the one selected polygon, or None after telling the user why not."""
         layer = self.iface.activeLayer()
+        problem = None
         if layer is None or not isinstance(layer, QgsVectorLayer):
-            QMessageBox.warning(self, "GeoFly", "Activate a polygon vector layer.")
+            problem = "Activate a polygon vector layer."
+        elif QgsWkbTypes.geometryType(layer.wkbType()) != Qgis.GeometryType.Polygon:
+            problem = "The active layer must be a polygon layer."
+        elif layer.selectedFeatureCount() != 1:
+            problem = "Select exactly 1 polygon in the active layer."
+        if problem is None:
+            feature = layer.selectedFeatures()[0]
+            geom = feature.geometry()
+            if geom is not None and not geom.isEmpty():
+                return (geom if geom.isGeosValid() else geom.makeValid()), layer, feature.id()
+            problem = "The selected feature has no valid geometry."
+        QMessageBox.warning(self, "GeoFly", problem)
+        return None
+
+    def load_selected_polygon(self):
+        selected = self._selected_polygon()
+        if selected is None:
             return
-        if QgsWkbTypes.geometryType(layer.wkbType()) != Qgis.GeometryType.Polygon:
-            QMessageBox.warning(self, "GeoFly", "The active layer must be a polygon layer.")
-            return
-        selected = layer.selectedFeatures()
-        if len(selected) != 1:
-            QMessageBox.warning(self, "GeoFly", "Select exactly 1 polygon in the active layer.")
-            return
-        geom = selected[0].geometry()
-        if geom is None or geom.isEmpty():
-            QMessageBox.warning(self, "GeoFly", "The selected feature has no valid geometry.")
-            return
-        if not geom.isGeosValid():
-            geom = geom.makeValid()
+        geom, layer, feature_id = selected
         self.source_geom = QgsGeometry(geom)
         self.source_crs = layer.crs()
         self.metric_crs = metric_crs_for_geometry(self.source_geom, self.source_crs)
         self.polygon_metric = transform_geometry(self.source_geom, self.source_crs, self.metric_crs)
-        self.lbl_area.setText(f"{layer.name()} — feature {selected[0].id()} | metric CRS: {self.metric_crs.authid()}")
+        self.lbl_area.setText(f"{layer.name()} — feature {feature_id} | metric CRS: {self.metric_crs.authid()}")
         self.lbl_status.setText("Polygon loaded. Set the Home point and generate the mission.")
         if self.home_project is None:
             self.set_home_centroid()
@@ -531,11 +759,21 @@ class GeoFlyDock(QDockWidget):
             self.home_metric = transform_point(self.home_project, QgsProject.instance().crs(), self.metric_crs)
 
     def start_home_capture(self):
-        self._previous_map_tool = self.canvas.mapTool()
+        self._capture_point(self._home_clicked, "Click on the map to set the take-off point (Home).")
+
+    def _capture_point(self, clicked, prompt):
+        """Let the user click one point on the map."""
+        current = self.canvas.mapTool()
+        if current is None or current is not self._map_tool:  # not when a capture is already waiting
+            self._previous_map_tool = current
         self._map_tool = QgsMapToolEmitPoint(self.canvas)
-        self._map_tool.canvasClicked.connect(self._home_clicked)
+        self._map_tool.canvasClicked.connect(clicked)
         self.canvas.setMapTool(self._map_tool)
-        self.lbl_status.setText("Click on the map to set the take-off point (Home).")
+        self.lbl_status.setText(prompt)
+
+    def _restore_map_tool(self):
+        if self._previous_map_tool is not None:
+            self.canvas.setMapTool(self._previous_map_tool)
 
     def _home_clicked(self, point, button):
         self.home_project = QgsPointXY(point)
@@ -545,8 +783,7 @@ class GeoFlyDock(QDockWidget):
         else:
             self.home_metric = None
         self._update_home_label()
-        if self._previous_map_tool is not None:
-            self.canvas.setMapTool(self._previous_map_tool)
+        self._restore_map_tool()
         self.lbl_status.setText("Home set.")
 
     def set_home_centroid(self):
@@ -629,15 +866,23 @@ class GeoFlyDock(QDockWidget):
 
     def generate(self):
         try:
-            if self.polygon_metric is None:
+            orbits = self._has_orbits()
+            if self.polygon_metric is None and not all(is_orbit(p) for p in self.passes):
                 raise ValueError("Select and load a polygon first.")
+            if orbits:
+                if self.building is None:
+                    raise ValueError("Choose the building to orbit: select an orbit, then click the building or use its outline.")
+                if not supports_orbits(self._camera_profile()["dji_profile"]):
+                    raise ValueError(ORBITS_UNSUPPORTED)
+                self._use_true_metres()
             if self.home_metric is None:
                 raise ValueError("Set the Home point.")
 
             profile = self._camera_profile()
             passes = [dict(p) for p in self.passes]
             segments, waypoints = plan_passes(
-                self.polygon_metric, passes, profile, self._aspect(), self.margin.isChecked()
+                self.polygon_metric, passes, profile, self._aspect(), self.margin.isChecked(),
+                building=self._building_metric()[0], home=self.home_metric,
             )
 
             dem = self._selected_dem() if self.terrain.isChecked() else None
@@ -645,12 +890,19 @@ class GeoFlyDock(QDockWidget):
                 raise ValueError("Select a DEM/DTM raster for terrain following.")
             home_ground = None
             for number, settings in enumerate(passes, start=1):
+                if is_orbit(settings):
+                    continue
                 in_pass = [wp for wp in waypoints if wp["pass"] == number]
                 if dem is not None:
                     home_ground = apply_terrain(in_pass, dem, self.metric_crs, self.home_metric, settings["altitude"])
                 else:
                     apply_constant_height(in_pass, settings["altitude"])
+            if orbits:
+                orbit_ground = apply_orbit_heights(waypoints, passes, dem, self.metric_crs, self.home_metric)
+                home_ground = orbit_ground if home_ground is None else home_ground
+                self._set_orbit_speeds(waypoints, passes)
             obstacle_report = self._apply_obstacles(waypoints)
+            self.raised_orbits = reaim_raised_orbits(waypoints, passes) if orbits and obstacle_report else []
 
             self.obstacle_report = obstacle_report
             self.segments = segments
@@ -661,18 +913,49 @@ class GeoFlyDock(QDockWidget):
             photos = stats["photos"]
             dist = stats["distance_m"]
             flights = self._plan_flights()
-            gsd = " / ".join(f'{pass_spacing(p, profile, self._aspect())["gsd_cm_px"]:.2f}' for p in passes)
+            grids = [p for p in passes if not is_orbit(p)]
+            gsd = " / ".join(f'{pass_spacing(p, profile, self._aspect())["gsd_cm_px"]:.2f}' for p in grids)
+            gsd = f" | GSD {gsd} cm/px" if grids else ""
             passes_txt = f"{len(passes)} passes | " if len(passes) > 1 else ""
             terrain_txt = f" | Home MSL {home_ground:.1f} m" if home_ground is not None else ""
             self.lbl_status.setText(
                 f'{profile["drone"]} / {profile["mode"]} | Mission: {passes_txt}{len(waypoints)} waypoints | '
-                f'{photos} photos | {dist/1000:.2f} km | GSD {gsd} cm/px{terrain_txt}\n'
-                f'{self._flights_text(flights)}{self._mission_timing_text()}{self._obstacles_text()}'
+                f'{photos} photos | {dist/1000:.2f} km{gsd}{terrain_txt}\n'
+                f'{self._flights_text(flights)}{self._mission_timing_text()}{self._obstacles_text()}{self._orbits_text(flights)}'
             )
             self.btn_export.setEnabled(True)
         except Exception as exc:
             QMessageBox.critical(self, "GeoFly — error", str(exc))
             self.lbl_status.setText(f"Error: {exc}")
+
+    def _set_orbit_speeds(self, waypoints, passes):
+        set_orbit_speeds(
+            waypoints, passes, self.speed.value(), self.hover.value(), self._camera_profile()["min_photo_interval_s"]
+        )
+
+    def _orbit_warnings(self, flights):
+        if not any(is_orbit(p) for p in self.mission_passes):
+            return []
+        centre, reach = self._building_metric()
+        return orbit_warnings(
+            self.waypoints, self.mission_passes, flights, centre, self.home_metric, reach, self.building_height
+        )
+
+    def _orbits_text(self, flights):
+        if not any(is_orbit(p) for p in self.mission_passes):
+            return ""
+        text = "".join(
+            f'\nOrbit {r["number"]} raised by {r["raised_m"]:.1f} m to clear obstacles; '
+            f'its camera now tilts {r["gimbal"]}° to face the same spot.'
+            for r in self.raised_orbits
+        )
+        warnings = self._orbit_warnings(flights)
+        if self.obstacle_report is None:
+            warnings.append(
+                "Obstacles are not checked. Look for trees and wires around the orbits, and set DJI Fly's "
+                "return-to-home altitude above the building and everything near it."
+            )
+        return text + "".join(f"\n⚠ {w}" for w in warnings)
 
     def _mission_timing_text(self):
         timing = self._mission_timing()
@@ -726,6 +1009,7 @@ class GeoFlyDock(QDockWidget):
                     f'No DJI Fly export profile is configured for {profile["drone"]}.'
                 )
                 return
+            self._set_orbit_speeds(self.waypoints, self.mission_passes)  # speed, hover or camera may have changed
             timing = self._mission_timing()
             if not timing["ok"]:
                 answer = QMessageBox.question(
@@ -757,11 +1041,11 @@ class GeoFlyDock(QDockWidget):
                     "The settings changed how the mission is split into flights. "
                     "Generate the mission again so each flight is checked for obstacles."
                 )
-            warnings = self._obstacle_warnings()
+            warnings = self._obstacle_warnings() + self._orbit_warnings(flights)
             if warnings:
                 answer = QMessageBox.question(
                     self,
-                    "GeoFly — obstacle check",
+                    "GeoFly — check before flying",
                     "\n\n".join(warnings) + "\n\nExport anyway?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
@@ -778,8 +1062,9 @@ class GeoFlyDock(QDockWidget):
             to_wgs = QgsCoordinateTransform(self.metric_crs, wgs84, QgsProject.instance())
             data = export_points(self.waypoints, to_wgs)
             chunks = [data[f["start"]:f["end"] + 1] for f in flights]
+            first = self.mission_passes[0]
             outputs = export_kmz(
-                path, data, self.mission_passes[0]["altitude"], self.speed.value(), self.mission_passes[0]["gimbal"],
+                path, data, first.get("altitude", first.get("height")), self.speed.value(), first["gimbal"],
                 dji_profile=dji_profile, hover_s=self.hover.value(), chunks=chunks,
             )
             QMessageBox.information(self, "GeoFly", "KMZ created:\n" + "\n".join(outputs))

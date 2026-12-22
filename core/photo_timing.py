@@ -8,7 +8,7 @@ camera's minimum interval, photos fire late and land in the wrong places.
 
 import math
 
-from .flight import path_distance_m
+from .flight import path_seconds
 
 MAX_HOVER_S = 30  # DJI Fly allows 0-30 s per waypoint
 MIN_SPEED_MS = 0.5
@@ -53,8 +53,7 @@ def mission_photo_intervals(waypoints, speed_ms, hover_s=0):
     photo_idx = [i for i, wp in enumerate(waypoints) if wp.get("photo")]
     intervals = []
     for a, b in zip(photo_idx, photo_idx[1:]):
-        distance = path_distance_m(waypoints[a:b + 1])
-        intervals.append(photo_interval_s(distance, speed_ms, hover_s))
+        intervals.append(path_seconds(waypoints[a:b + 1], speed_ms) + max(0, hover_s))
     return intervals
 
 

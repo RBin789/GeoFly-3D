@@ -212,6 +212,15 @@ def generate_grid(polygon_metric: QgsGeometry, line_spacing_m: float, photo_spac
     return segments, waypoints
 
 
+def path_seconds(waypoints, speed_ms):
+    """Flying time along the route. A waypoint's own "speed" applies to the leg that leaves it."""
+    if not any("speed" in wp for wp in waypoints):
+        return path_distance_m(waypoints) / max(0.1, speed_ms)
+    return sum(
+        path_distance_m([a, b]) / max(0.1, a.get("speed", speed_ms)) for a, b in zip(waypoints, waypoints[1:])
+    )
+
+
 def path_distance_m(waypoints):
     total = 0.0
     for i in range(1, len(waypoints)):

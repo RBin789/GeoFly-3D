@@ -3,6 +3,9 @@ import time
 import zipfile
 
 MAX_WAYPOINTS_PER_KMZ = 200
+ORBITS_UNSUPPORTED = (
+    "Orbits are not available for the DJI Mini 4 Pro: how its file format faces a point has not been confirmed."
+)
 MAX_HOVER_S = 30  # DJI Fly allows 0-30 s of hover per waypoint
 WPML_NS_LEGACY = "http://www.dji.com/wpmz/1.0.6"
 WPML_NS_NATIVE = "http://www.uav.com/wpmz/1.0.2"
@@ -46,6 +49,10 @@ DJI_FLY_PROFILES = {
         "validated": False,
     },
 }
+
+
+def supports_orbits(profile_key):
+    return get_dji_fly_profile(profile_key)["format"] == "native_djifly_102"
 
 
 def get_dji_fly_profile(profile_key):
@@ -337,6 +344,14 @@ def _native_photo_group(group_id, wp_index, hover_action_id=None, hover_s=0):
         </wpml:actionGroup>'''
 
 
+def _native_heading(wp):
+    """(heading mode, point to face) of a waypoint. The point is latitude first, unlike <coordinates>."""
+    poi = wp.get("poi")
+    if poi is None:
+        return "followWayline", "0.000000,0.000000,0.000000"
+    return "towardPOI", f'{poi["lat"]:.6f},{poi["lon"]:.6f},{poi["h"]:.6f}'
+
+
 def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, hover_s=0):
     # The skeleton below replicates the pattern observed in the native KMZ files provided by the user.
     # The only additions are the takePhoto actions required for GeoFly mapping.
@@ -372,6 +387,7 @@ def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, ho
             group_id += 1
         action_groups = "\n" + "\n".join(groups) if groups else ""
 
+        heading_mode, poi_point = _native_heading(wp)
         placemarks.append(f'''      <Placemark>
         <Point>
           <coordinates>
@@ -380,11 +396,11 @@ def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, ho
         </Point>
         <wpml:index>{idx}</wpml:index>
         <wpml:executeHeight>{wp["execute_h"]:.2f}</wpml:executeHeight>
-        <wpml:waypointSpeed>{speed:.1f}</wpml:waypointSpeed>
+        <wpml:waypointSpeed>{wp.get("speed", speed):.1f}</wpml:waypointSpeed>
         <wpml:waypointHeadingParam>
-          <wpml:waypointHeadingMode>followWayline</wpml:waypointHeadingMode>
+          <wpml:waypointHeadingMode>{heading_mode}</wpml:waypointHeadingMode>
           <wpml:waypointHeadingAngle>0</wpml:waypointHeadingAngle>
-          <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
+          <wpml:waypointPoiPoint>{poi_point}</wpml:waypointPoiPoint>
           <wpml:waypointHeadingAngleEnable>1</wpml:waypointHeadingAngleEnable>
           <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
           <wpml:waypointHeadingPoiIndex>0</wpml:waypointHeadingPoiIndex>
@@ -484,6 +500,8 @@ def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=
     validate_waypoints(waypoints_wgs84)
     validate_hover(hover_s)
     get_dji_fly_profile(dji_profile)
+    if not supports_orbits(dji_profile) and any("poi" in wp for wp in waypoints_wgs84):
+        raise ValueError(ORBITS_UNSUPPORTED)
     if chunks is None:
         chunks = [waypoints_wgs84[i:i + MAX_WAYPOINTS_PER_KMZ]
                   for i in range(0, len(waypoints_wgs84), MAX_WAYPOINTS_PER_KMZ)]
