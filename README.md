@@ -29,6 +29,7 @@ Contact: **arminipitolas@gmail.com**
   - gimbal pitch.
 - Single-grid or **cross-grid (+90°)** flight.
 - **Orbits** around a building, with the camera facing its centre.
+- **Plan for 3D:** works out all the passes from the polygon and the detail you want.
 - Calculation of **camera footprint, line spacing, photo spacing and estimated GSD**, for **4:3 or 16:9** photos.
 - **Photo timing check:** warns when photos are planned closer together than the camera can take them, and offers to slow down or hover at each photo.
 - Profiles available in the selector:
@@ -72,6 +73,22 @@ Load a **DSM** (a surface raster that includes roofs and trees), choose it in **
 A DSM can come from an earlier flight processed in WebODM (with `dsm` enabled), from government LiDAR, or from Copernicus GLO-30 (nearly worldwide, but at 30 m per pixel too coarse for single trees or houses).
 
 > **Warning:** a DSM can miss power lines and thin branches, and shows nothing built or grown since it was made. Always look over the site before flying.
+
+## Plan for 3D
+
+**Plan for 3D…** in **3. Passes** works out a whole mission for a 3D model. Select or load a polygon, set Home, and choose what to model:
+
+- **The whole area:** a straight-down grid and a cross-grid with the camera at -45°, both with 80% front and 70% side overlap.
+- **The area and one building in it:** the same, plus three orbits around a building. If no building has been chosen yet, the panel asks you to click it.
+- **One building:** the polygon is the building's outline. The grids fly over it, and three orbits pass 12 m from its corners.
+
+**Detail** is the size on the ground of one photo pixel in the straight-down photos, and sets the altitude. The tilted photos are coarser, because the ground is further away. The altitude stays between 10 and 120 m, and at least 10 m above the building; the panel says when that changes the detail.
+
+**Building height** is read from the DSM chosen in **4. Terrain and obstacles** when there is one: the highest point inside the outline, above the ground beside it. Check it, because a tree over the roof makes it too high. Without a DSM, type it in.
+
+The button replaces the passes in the list, sets the direction along the polygon's longest side, turns on **Fly past the edges**, and lowers the speed when the camera needs at least 2.75 s between photos (5 s in 48/50 MP). It then generates the mission and shows photos, time and number of flights. Everything can still be changed afterwards. It does not turn on terrain following or the obstacle check: tick those yourself when you have the rasters.
+
+> Fine detail over a large area takes many flights: a 200 × 200 m area at 1 cm/px in 12 MP is about 2,200 photos in 14 flights, against 5 flights at 2 cm/px.
 
 ## Several passes in one mission
 
@@ -144,7 +161,7 @@ Once published in the official QGIS repository, the plugin can be installed dire
 4. Click **Use selected polygon**.
 5. Set the Home Point.
 6. Choose the drone and camera mode.
-7. Adjust altitude, overlaps, direction, speed and gimbal.
+7. Click **Plan for 3D…** for a 3D model, or adjust altitude, overlaps, direction, speed and gimbal yourself.
 8. If needed, enable **Keep constant AGL using raster** and choose the DEM/DTM.
 9. Click **Generate mission**.
 10. Check the generated lines, waypoints, altitudes and attributes.

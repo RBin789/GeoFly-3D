@@ -36,6 +36,7 @@ Working rules for this repository (a fork of GeoFly-QGIS, a QGIS plugin).
 - `core/cameras.py`: camera profiles, spacing, footprint, GSD, tilt.
 - `core/flight.py`: one grid of flight lines. `core/passes.py`: several passes joined into one route.
 - `core/orbits.py`: level circles around a building, facing its centre.
+- `core/auto_plan.py`: the passes chosen by "Plan for 3D". `plan_dialog.py`: the question it asks.
 - `core/terrain.py`: terrain following from a DEM/DTM. `core/clearance.py`: raising the route over obstacles in a DSM.
 - `core/photo_timing.py`: time between photos. `core/flight_time.py`: flight time and battery-sized flights.
 - `core/dji_exporter.py`: the KMZ files. `core/layers.py`: the QGIS layers.
