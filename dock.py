@@ -47,6 +47,15 @@ from .core.cameras import (
     SHALLOWEST_GROUND_DEG,
     image_size_px,
     profile_label,
+    spacing_for_camera,
+)
+from .core.auto_plan import (
+    AREA,
+    BUILDING,
+    altitude_for_detail,
+    building_height_from_surface,
+    grid_speed_ms,
+    plan_for_3d,
 )
 from .core.terrain import apply_constant_height, apply_terrain
 from .core.clearance import (
@@ -80,6 +89,7 @@ from .core.orbits import (
 from .core.passes import PASS_KEYS, pass_label, pass_spacing, plan_passes
 from .core.photo_timing import MAX_HOVER_S, MIN_SPEED_MS, check_mission, check_spacing
 from .core.version import plugin_version
+from .plan_dialog import PlanDialog
 
 WEB_MERCATOR = ("EPSG:3857", "EPSG:900913")
 
@@ -108,6 +118,7 @@ class GeoFlyDock(QDockWidget):
         self.building = None         # (point or outline geometry, its CRS)
         self.building_height = None
         self.raised_orbits = []
+        self._planned_speed = None   # (speed set by Plan for 3D, speed before it)
         self._build_ui()
         self.refresh_rasters()
 
@@ -199,15 +210,21 @@ class GeoFlyDock(QDockWidget):
             "The settings below are those of the selected pass."
         )
         self.pass_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.btn_plan = QPushButton("Plan for 3D…")
+        self.btn_plan.setToolTip(
+            "Work out the passes for a 3D model of the polygon or a building, from the detail you want. "
+            "You can change them afterwards."
+        )
         self.btn_add_pass = QPushButton("Add pass")
         self.btn_add_pass.setToolTip("Add a copy of the selected grid pass, then change its settings below.")
         self.btn_add_orbit = QPushButton("Add orbits")
         self.btn_add_orbit.setToolTip("Circle a building with the camera facing its centre, to photograph its walls.")
         self.btn_remove_pass = QPushButton("Remove")
-        pass_grid.addWidget(self.pass_list, 0, 0, 1, 6)
-        pass_grid.addWidget(self.btn_add_pass, 1, 0, 1, 2)
-        pass_grid.addWidget(self.btn_add_orbit, 1, 2, 1, 2)
-        pass_grid.addWidget(self.btn_remove_pass, 1, 4, 1, 2)
+        pass_grid.addWidget(self.btn_plan, 0, 0, 1, 6)
+        pass_grid.addWidget(self.pass_list, 1, 0, 1, 6)
+        pass_grid.addWidget(self.btn_add_pass, 2, 0, 1, 2)
+        pass_grid.addWidget(self.btn_add_orbit, 2, 2, 1, 2)
+        pass_grid.addWidget(self.btn_remove_pass, 2, 4, 1, 2)
 
         def field_grid():
             # Shown for one kind of pass and hidden for the other, so the panel stays short.
@@ -231,7 +248,7 @@ class GeoFlyDock(QDockWidget):
         fields.addWidget(self.angle, 2, 1)
         fields.addWidget(self.cross, 2, 2, 1, 2)
         fields.addWidget(self.margin, 3, 0, 1, 4)
-        pass_grid.addWidget(self.grid_fields, 2, 0, 1, 6)
+        pass_grid.addWidget(self.grid_fields, 3, 0, 1, 6)
 
         self.orbit_height = QDoubleSpinBox(); self.orbit_height.setRange(3, 500); self.orbit_height.setSuffix(" m")
         self.orbit_height.setToolTip(
@@ -265,7 +282,7 @@ class GeoFlyDock(QDockWidget):
         fields.addWidget(label("Photo every:"), 3, 2)
         fields.addWidget(self.orbit_step, 3, 3)
         self.orbit_fields.hide()
-        pass_grid.addWidget(self.orbit_fields, 3, 0, 1, 6)
+        pass_grid.addWidget(self.orbit_fields, 4, 0, 1, 6)
         lay.addWidget(pass_box)
 
         terrain_box = QGroupBox("4. Terrain and obstacles")
@@ -366,6 +383,7 @@ class GeoFlyDock(QDockWidget):
         self.btn_building.clicked.connect(self.start_building_capture)
         self.btn_outline.clicked.connect(self.use_selected_outline)
         self._update_building_label()
+        self.btn_plan.clicked.connect(self.plan_for_3d)
         self.btn_add_pass.clicked.connect(self.add_pass)
         self.btn_remove_pass.clicked.connect(self.remove_pass)
         self.passes = [self._pass_from_controls()]
@@ -505,6 +523,85 @@ class GeoFlyDock(QDockWidget):
             text += " For a building this tall, add another orbit lower down to see the foot of the walls."
         self.lbl_status.setText(text)
 
+    def plan_for_3d(self):
+        """Ask what to model, replace the passes with ones worked out for it, and generate the mission."""
+        if self.polygon_metric is None:
+            self.load_selected_polygon()
+            if self.polygon_metric is None:
+                return
+        answer = self._ask_plan()
+        if answer is None:
+            return
+        self._use_true_metres()  # only now: a mission generated earlier must survive Cancel
+        target, detail, height = answer
+        profile, aspect = self._camera_profile(), self._aspect()
+        if target == BUILDING:
+            self._set_building(self.source_geom, self.source_crs)
+        if height is not None:
+            self.building_height = height
+        reach = self._building_metric()[1] if height is not None else None
+        altitude, _ = altitude_for_detail(detail, profile, aspect, height)
+        self.passes = plan_for_3d(
+            self.polygon_metric, altitude, height, self._outline_radius(reach) if reach else DEFAULT_RADIUS_M
+        )
+        self.margin.setChecked(True)
+        wanted = self.speed.value()
+        if self._planned_speed is not None and self._planned_speed[0] == wanted:
+            wanted = self._planned_speed[1]  # planning again: start from the user's speed, not the last plan's
+        self.speed.setValue(grid_speed_ms(self.passes, profile, aspect, wanted, self.hover.value()))
+        self._planned_speed = (self.speed.value(), wanted)
+        self._forget_mission()
+
+        planned = f"Planned for 3D. {self._altitude_text(detail, height)}\nSpeed {self.speed.value():.1f} m/s"
+        planned += f" (was {wanted:.1f}), so the camera keeps up." if self.speed.value() < wanted else "."
+        if target != AREA and self.building is None:
+            self._show_passes(2)
+            self.lbl_status.setText(f'{planned}\nNow click "Click building", choose the building, then generate the mission.')
+            return
+        self._show_passes(0)
+        self.generate()
+        if self.waypoints:
+            if target == AREA and not self.obstacles.isChecked():
+                planned += (
+                    '\n⚠ Obstacles are not checked. Tick "Clear obstacles by" if you have a DSM; '
+                    'otherwise make sure nothing nearby reaches this height.'
+                )
+            self.lbl_status.setText(f"{planned}\n{self.lbl_status.text()}")
+
+    def _ask_plan(self):
+        """(target, detail in cm/px, building height or None), or None when cancelled."""
+        unsupported = "" if supports_orbits(self._camera_profile()["dji_profile"]) else ORBITS_UNSUPPORTED
+        dialog = PlanDialog(self, self._altitude_text, self._measured_height, self.building_height, unsupported)
+        return dialog.values() if dialog.exec() else None
+
+    def _altitude_text(self, detail, height=None):
+        profile, aspect = self._camera_profile(), self._aspect()
+        altitude, limit = altitude_for_detail(detail, profile, aspect, height)
+        text = f"Grids at {altitude:.0f} m"
+        if limit is None:
+            return f"{text} for {detail:.1f} cm/px."
+        gsd = spacing_for_camera(altitude, 0, 0, profile, aspect)["gsd_cm_px"]
+        reason = {
+            "low": "the lowest altitude allowed here",
+            "high": "the usual legal limit",
+            "building": "to clear the building",
+        }[limit]
+        return f"{text} ({reason}), which gives {gsd:.1f} cm/px instead of {detail:.1f}."
+
+    def _measured_height(self, target):
+        """Height of the building read from the chosen DSM, or None."""
+        layer_id = self.dsm.currentData()
+        layer = QgsProject.instance().mapLayer(layer_id) if layer_id else None
+        geom, crs = (self.source_geom, self.source_crs) if target == BUILDING else (self.building or (None, None))
+        if layer is None or geom is None:
+            return None
+        try:
+            surface = SurfaceRaster(layer, self.metric_crs)
+            height = building_height_from_surface(surface, transform_geometry(geom, crs, self.metric_crs))
+        except ValueError:  # not a surface raster: the height is asked for instead
+            return None
+        return None if height is None else round(height, 1)
+
     @staticmethod
     def _outline_radius(reach):
         return float(math.ceil(reach + WALL_DISTANCE_M))
@@ -541,7 +638,7 @@ class GeoFlyDock(QDockWidget):
         self.btn_export.setEnabled(False)
 
     def _use_true_metres(self):
-        """Give orbits a CRS whose metres are real.
+        """Give orbits, and missions planned for 3D, a CRS whose metres are real.
 
         Web Mercator counts as metric, but its metres shrink away from the equator, which
         would bring an orbit closer to the walls than the radius asked for.
@@ -549,7 +646,7 @@ class GeoFlyDock(QDockWidget):
         if self.metric_crs is not None and self.metric_crs.authid() not in WEB_MERCATOR:
             return
         wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
-        geom, crs = self.building
+        geom, crs = self.building or (self.source_geom, self.source_crs)
         old, self.metric_crs = self.metric_crs, metric_crs_for_geometry(transform_geometry(geom, crs, wgs84), wgs84)
         if self.source_geom is not None:
             self.polygon_metric = transform_geometry(self.source_geom, self.source_crs, self.metric_crs)
