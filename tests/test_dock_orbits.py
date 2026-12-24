@@ -197,3 +197,29 @@ def test_radius_is_in_real_metres_on_a_web_map(dock):
     measure.setEllipsoid("WGS84")
     ring = [w for w in dock.waypoints if w["pass"] == 2 and w["photo"]]
     assert measure.measureLine(ring[0]["poi"], ring[0]["point"]) == pytest.approx(20, abs=0.05)
+
+
+def test_surface_used_as_terrain_is_reported(dock, tmp_path, monkeypatch):
+    layer = add_dsm(tmp_path / "dsm.tif", tower_top=9.0)
+    orbit_only(dock)
+    dock.home_metric = QgsPointXY(X0 + 100, Y0 + 20)
+    dock._building_clicked(QgsPointXY(X0 + 150, Y0 + 150), None)
+    for p in dock.passes:
+        p["radius"] = 35.0  # the building is 40 m wide
+    dock.refresh_rasters()
+    dock.dem.setCurrentIndex(dock.dem.findData(layer.id()))
+    dock.terrain.setChecked(True)
+    dock.generate()
+    assert not dock.shown_messages
+    heights = {w["pass"]: w["execute_h"] for w in dock.waypoints}
+    assert heights == {n: p["height"] for n, p in enumerate(dock.passes, start=1)}, "not raised by the roof"
+    assert "shows the building 9 m above the ground beside it" in dock.lbl_status.text()
+    asked = []
+    monkeypatch.setattr(dock_module.QMessageBox, "question",
+                        lambda *a: asked.append(a[2]) or dock_module.QMessageBox.StandardButton.No)
+    monkeypatch.setattr(dock_module.QFileDialog, "getSaveFileName", lambda *a: pytest.fail("must not save"))
+    dock.export()
+    assert len(asked) == 1 and "bare-ground DTM" in asked[0]
+    dock.terrain.setChecked(False)
+    dock.generate()
+    assert "bare-ground DTM" not in dock.lbl_status.text()

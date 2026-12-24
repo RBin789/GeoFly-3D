@@ -12,6 +12,7 @@ from geofly_qgis.core.mission import export_points
 from geofly_qgis.core.orbits import (
     aim_height,
     apply_orbit_heights,
+    building_ground,
     default_orbits,
     orbit_speed_ms,
     orbit_warnings,
@@ -118,6 +119,42 @@ def test_heights_follow_the_ground_at_the_building(tmp_path, utm_crs):
     raster = write_raster(tmp_path / "bank.tif", values)
     with pytest.raises(ValueError, match="ground"):
         apply_orbit_heights(wps, [orbit], raster, utm_crs, HOME)
+
+
+def test_roof_in_the_raster_does_not_raise_the_orbits(tmp_path, utm_crs):
+    values = ground()
+    put(values, 94, 95, 12, 10, 59.0)  # a 9 m house on ground level with Home
+    dsm = write_raster(tmp_path / "dsm.tif", values)
+    outline = QgsGeometry.fromWkt(
+        f"POLYGON(({X0 + 94} {Y0 + 95}, {X0 + 106} {Y0 + 95}, {X0 + 106} {Y0 + 105}, {X0 + 94} {Y0 + 105}, {X0 + 94} {Y0 + 95}))"
+    )
+    orbits = default_orbits(9.0)
+    for building in (None, QgsGeometry.fromPointXY(CENTRE), outline):
+        assert building_ground(dsm, utm_crs, CENTRE, building) == pytest.approx((50.0, 9.0))
+        _, wps = plan_passes(None, orbits, LITO, building=CENTRE, home=HOME)
+        apply_orbit_heights(wps, orbits, dsm, utm_crs, HOME, building)
+        assert sorted({w["execute_h"] for w in wps}) == [6.0, 16.0, 28.0]
+
+
+def test_bare_ground_is_read_at_the_centre(tmp_path, utm_crs):
+    values = ground()
+    put(values, 90, 90, 20, 20, 51.5)  # a low mound under the house
+    dtm = write_raster(tmp_path / "dtm.tif", values)
+    assert building_ground(dtm, utm_crs, CENTRE) == (51.5, 0.0)
+
+
+def test_treetops_in_the_raster_are_left_to_the_obstacle_check(tmp_path, utm_crs):
+    values = ground()
+    put(values, 94, 95, 12, 10, 59.0)
+    put(values, 118, 98, 4, 4, 58.0)  # an 8 m tree on the lowest orbit
+    layer = write_raster(tmp_path / "dsm.tif", values)
+    orbits = default_orbits(9.0)
+    _, wps = plan_passes(None, orbits, LITO, building=CENTRE, home=HOME)
+    with pytest.raises(ValueError, match="bare-ground DTM"):
+        apply_orbit_heights(wps, orbits, layer, utm_crs, HOME)
+    apply_orbit_heights(wps, orbits, layer, utm_crs, HOME, obstacles_checked=True)
+    report = apply_clearance(wps, SurfaceRaster(layer, utm_crs), (HOME.x(), HOME.y()), 10.0)
+    assert report["min_clearance"] >= 10.0
 
 
 # --- speed, timing, battery -----------------------------------------------------------

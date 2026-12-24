@@ -61,6 +61,8 @@ The `agl_check` field lets you verify that the resulting height stays consistent
 
 > **Warning:** a DTM represents the bare terrain, whereas a DSM may include buildings and vegetation. The pilot is responsible for choosing the appropriate surface and checking for real obstacles.
 
+Choose a **DTM** here. With a DSM, the grids rise and dip over roofs and trees. The panel warns when the same raster is also chosen as the DSM, or when it shows the roof of the building to orbit; the orbits then count from the ground beside the building. Without a DTM, turn terrain following off if the ground is nearly flat.
+
 ## Obstacle clearance
 
 Load a **DSM** (a surface raster that includes roofs and trees), choose it in **4. Terrain and obstacles**, tick **Clear obstacles by** and set the clearance (default 10 m). It works with or without terrain following, and is off by default.

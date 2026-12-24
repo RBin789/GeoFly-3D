@@ -6,14 +6,16 @@ the grids, from the highest to the lowest, and each starts at the point nearest 
 that the way to an orbit does not cross the building at low height.
 
 Heights are above the ground at the building when a DEM/DTM is used, else above Home.
+Where that raster holds the roof (a DSM), the ground beside the building counts.
 An orbit is always level. Its waypoints carry "poi" (the building's centre), "level"
 (waypoints with the same value keep the same height) and "speed".
 """
 
 import math
 
-from qgis.core import QgsGeometry, QgsPointXY
+from qgis.core import Qgis, QgsGeometry, QgsPointXY
 
+from .clearance import SurfaceRaster
 from .photo_timing import MIN_SPEED_MS, suggested_speed_ms
 from .terrain import sample_raster
 
@@ -25,6 +27,9 @@ CLOSE_TO_BUILDING_M = 5.0    # nearer than this to the building's outline gives 
 SAME_ORBIT_M = 3.0           # orbits closer than this in both height and radius see the same thing
 MIN_HEIGHT_M = 5.0
 MIN_AGL_M = 2.0
+MIN_BUILDING_HEIGHT_M = 2.0  # less than this above the ground beside it is not a roof
+GROUND_POINTS = 8
+GROUND_WINDOW_M = 2.0
 STEEPEST_AIM_DEG = -85        # straight down never meets the building's middle axis
 # Shortest gap between photos flown without late photos on the Lito X1 (12 MP). Orbits set
 # their own speed, so they use this rather than the camera profile's 2 s estimate.
@@ -143,28 +148,68 @@ def plan_orbits(passes, centre, home, first_grid_id, after_grids):
     return segments, waypoints
 
 
-def apply_orbit_heights(waypoints, passes, raster_layer=None, metric_crs=None, home=None):
+def ground_beside(surface, building_metric):
+    """Height of the ground around a building (its outline or a point on it), or None."""
+    if building_metric.type() == Qgis.GeometryType.Point:
+        ring = building_metric.buffer(DEFAULT_RADIUS_M, 16)
+    else:
+        ring = building_metric.convexHull().buffer(2 * GROUND_WINDOW_M, 4)
+    edge = QgsGeometry.fromPolylineXY(ring.asPolygon()[0])
+    grounds = []
+    for i in range(GROUND_POINTS):
+        p = edge.interpolate(edge.length() * i / GROUND_POINTS).asPoint()
+        low = surface.window(p.x() - GROUND_WINDOW_M, p.y() - GROUND_WINDOW_M,
+                             p.x() + GROUND_WINDOW_M, p.y() + GROUND_WINDOW_M)[0]
+        if low is not None:
+            grounds.append(low)
+    grounds.sort()
+    return grounds[(len(grounds) - 1) // 2] if grounds else None
+
+
+def building_ground(raster_layer, metric_crs, centre, building=None):
+    """(ground height at the building, height of the roof found in the raster or 0).
+
+    A bare-ground raster gives its height at the centre. A raster that holds the roof
+    gives the ground beside the building.
+    """
+    at_centre = sample_raster(raster_layer, centre, metric_crs)
+    try:
+        beside = ground_beside(SurfaceRaster(raster_layer, metric_crs), building or QgsGeometry.fromPointXY(centre))
+    except ValueError:  # not a plain raster file
+        beside = None
+    if beside is None or at_centre - beside < MIN_BUILDING_HEIGHT_M:
+        return at_centre, 0.0
+    return beside, at_centre - beside
+
+
+def apply_orbit_heights(waypoints, passes, raster_layer=None, metric_crs=None, home=None, building=None,
+                        obstacles_checked=False):
     """Set the orbits' heights. Call it after the grids have theirs.
 
-    With a raster, heights count from the ground at the building. Returns the ground
-    height at Home, or None without a raster.
+    With a raster, heights count from the ground at the building (its outline or a point,
+    in metric_crs). Returns the ground height at Home, or None without a raster.
+    obstacles_checked: the obstacle check comes next, so an orbit may start out below the
+    treetops of a raster that holds them; the check raises it.
     """
-    home_ground, base = None, 0.0
+    home_ground, base, roof = None, 0.0, 0.0
     for i, wp in enumerate(waypoints):
         settings = passes[wp["pass"] - 1]
         if not is_orbit(settings):
             continue
         if raster_layer is not None and home_ground is None:
             home_ground = sample_raster(raster_layer, home, metric_crs)
-            base = sample_raster(raster_layer, wp["poi"], metric_crs) - home_ground
+            ground, roof = building_ground(raster_layer, metric_crs, wp["poi"], building)
+            base = ground - home_ground
         height = settings["height"] + base
         if "level" not in wp and i > 0:  # the entry keeps the height of the pass before
             height = max(height, float(waypoints[i - 1]["execute_h"]))
         ground = sample_raster(raster_layer, wp["point"], metric_crs) if raster_layer is not None else None
         above_ground = height if ground is None else home_ground + height - ground
-        if height < MIN_AGL_M or above_ground < MIN_AGL_M:
+        too_low = above_ground < MIN_AGL_M and not (roof and obstacles_checked)
+        if height < MIN_AGL_M or too_low:
             raise ValueError(
                 f'Orbit {wp["pass"]} comes within {MIN_AGL_M:.0f} m of the ground. Raise it or change its radius.'
+                + (" The terrain raster includes roofs and trees: use a bare-ground DTM instead." if roof else "")
             )
         wp["ground_msl"] = ground
         wp["execute_h"] = height
