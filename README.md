@@ -116,7 +116,7 @@ Orbits are level circles around one building, with the camera always facing its 
 
 In the KMZ, "face a point" is written the way DJI Fly writes it, except for the point's height, which is set so that facing it gives the planned tilt. Missions without orbits are exported exactly as before.
 
-> **The orbit camera tilt has not been confirmed in flight yet.** On the first flight (Lito X1) the drone flew the circles and faced the building correctly, but the camera stayed level. This version sets the tilt another way. Try one orbit in the open first and check that the photos look down at the building. Also check that DJI Fly shows the same number of waypoints as the plugin.
+> **Flown on a Lito X1:** the circles, the direction and the camera tilt all matched the plan. On another drone, try one orbit in the open first and check that the photos look down at the building. Before every flight, check that DJI Fly shows the same number of waypoints as the plugin.
 
 ## Tilted camera and edges
 
