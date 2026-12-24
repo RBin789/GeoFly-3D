@@ -114,9 +114,9 @@ Orbits are level circles around one building, with the camera always facing its 
 - **Obstacles:** the check covers orbits too. An orbit stays level, so one tall tree raises the whole circle, and the camera is tilted to face the same spot. The clearance also counts from bare ground: with 10 m, nothing flies below 10 m. The panel says which orbits were raised, and warns when two end up at the same height.
 - **Drones:** not available for the Mini 4 Pro, because how its file format faces a point has not been confirmed.
 
-In the KMZ, "face a point" is written the way DJI Fly writes it. Missions without orbits are exported exactly as before.
+In the KMZ, "face a point" is written the way DJI Fly writes it, except for the point's height, which is set so that facing it gives the planned tilt. Missions without orbits are exported exactly as before.
 
-> **Orbits have not been flown yet.** Try one orbit in the open, together with a small grid, before flying near a building. Check that the camera keeps facing the centre and that the speed changes.
+> **Flown on a Lito X1:** the circles, the direction and the camera tilt all matched the plan. On another drone, try one orbit in the open first and check that the photos look down at the building. Before every flight, check that DJI Fly shows the same number of waypoints as the plugin.
 
 ## Tilted camera and edges
 
@@ -132,6 +132,8 @@ The panel shows the planned time between photos and warns when it is too short. 
 
 - **Slow down** to the fastest speed that leaves the camera enough time.
 - **Hover at photos:** the drone hovers a few whole seconds at every photo waypoint (written into the KMZ the same way DJI Fly writes a waypoint hover). It is off by default, and with it off the exported KMZ is unchanged.
+
+**Fix the speed at every waypoint** (under Speed) keeps the planned speeds when the global speed is changed in DJI Fly. Without it, DJI Fly makes grid waypoints follow its global speed. It is off by default and not available for the Mini 4 Pro. Checked with a Lito X1 mission: DJI Fly shows the planned speed at the waypoints.
 
 Set **Photo format** to the format chosen in DJI Fly. 16:9 photos cover about 25% less ground along the flight line than 4:3, so 4:3 is recommended for mapping.
 

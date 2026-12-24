@@ -66,7 +66,7 @@ from .core.clearance import (
     check_flight_starts,
     return_height,
 )
-from .core.dji_exporter import ORBITS_UNSUPPORTED, export_kmz, supports_orbits
+from .core.dji_exporter import ORBITS_UNSUPPORTED, export_kmz, supports_orbits, supports_own_speeds
 from .core.layers import build_mission_layers
 from .core.flight_time import DEFAULT_RESERVE_PCT, plan_flights, usable_seconds
 from .core.mission import export_points, mission_stats
@@ -171,6 +171,11 @@ class GeoFlyDock(QDockWidget):
         self.hover = QSpinBox(); self.hover.setRange(0, MAX_HOVER_S); self.hover.setValue(0); self.hover.setSuffix(" s")
         self.hover.setSpecialValueText("Off")
         self.hover.setToolTip("Hover this long at every photo waypoint, so the camera is ready for the next photo. Off = fly through.")
+        self.own_speeds = QCheckBox("Fix the speed at every waypoint")
+        self.own_speeds.setToolTip(
+            "Every waypoint keeps the planned speed, whatever global speed is set in DJI Fly. "
+            "Not available for the Mini 4 Pro."
+        )
         self.gimbal = QSpinBox(); self.gimbal.setRange(-90, 60); self.gimbal.setValue(-90); self.gimbal.setSuffix("°")
         self.gimbal.setToolTip("Camera tilt: -90° looks straight down, -45° looks ahead and down. Photo spacing allows for it.")
         self.cross = QCheckBox("Cross-grid flight (+90°)")
@@ -197,6 +202,7 @@ class GeoFlyDock(QDockWidget):
         grid.addWidget(self.speed, 3, 1)
         grid.addWidget(label("Hover:"), 3, 2)
         grid.addWidget(self.hover, 3, 3)
+        grid.addWidget(self.own_speeds, 4, 1, 1, 3)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
         lay.addWidget(param_box)
@@ -369,6 +375,7 @@ class GeoFlyDock(QDockWidget):
         self.btn_generate.clicked.connect(self.generate)
         self.btn_export.clicked.connect(self.export)
         self.drone.currentIndexChanged.connect(self._refresh_camera_modes)
+        self.drone.currentIndexChanged.connect(self._refresh_own_speeds)
         self.camera_mode.currentIndexChanged.connect(self.update_spacing_label)
         self.aspect.currentIndexChanged.connect(self.update_spacing_label)
         for w in (self.speed, self.hover):
@@ -567,6 +574,9 @@ class GeoFlyDock(QDockWidget):
                     'otherwise make sure nothing nearby reaches this height.'
                 )
             self.lbl_status.setText(f"{planned}\n{self.lbl_status.text()}")
+
+    def _refresh_own_speeds(self):
+        self.own_speeds.setEnabled(supports_own_speeds(self._camera_profile()["dji_profile"]))
 
     def _ask_plan(self):
         """(target, detail in cm/px, building height or None), or None when cancelled."""
@@ -1163,6 +1173,7 @@ class GeoFlyDock(QDockWidget):
             outputs = export_kmz(
                 path, data, first.get("altitude", first.get("height")), self.speed.value(), first["gimbal"],
                 dji_profile=dji_profile, hover_s=self.hover.value(), chunks=chunks,
+                own_speeds=self.own_speeds.isEnabled() and self.own_speeds.isChecked(),
             )
             QMessageBox.information(self, "GeoFly", "KMZ created:\n" + "\n".join(outputs))
             self.lbl_status.setText(f"Export complete: {len(outputs)} KMZ file(s).")

@@ -10,6 +10,7 @@ from geofly_qgis.core.dji_exporter import export_kmz
 from geofly_qgis.core.flight_time import plan_flights, route_seconds
 from geofly_qgis.core.mission import export_points
 from geofly_qgis.core.orbits import (
+    aim_height,
     apply_orbit_heights,
     default_orbits,
     orbit_speed_ms,
@@ -233,12 +234,38 @@ def test_kmz_faces_the_building_as_dji_fly_writes_it(tmp_path):
         else:
             assert values == {
                 "waypointHeadingMode": "towardPOI", "waypointHeadingAngle": "0",
-                "waypointPoiPoint": f'{building.y():.6f},{building.x():.6f},{wp["execute_h"]:.6f}',
+                "waypointPoiPoint": f'{building.y():.6f},{building.x():.6f},{wp["execute_h"] - 20 * math.tan(math.radians(55)):.6f}',
                 "waypointHeadingAngleEnable": "1", "waypointHeadingPathMode": "followBadArc",
                 "waypointHeadingPoiIndex": "0",
             }
             assert speed == "1.2"
     assert "<wpml:gimbalPitchRotateAngle>-55<" in text
+
+
+def test_point_to_face_gives_the_planned_tilt(tmp_path):
+    passes = default_orbits(11.0)
+    wps = mission(passes)
+    data, _ = exported(tmp_path, wps)
+    for wp, item in zip(wps, data):
+        tilt = math.degrees(math.atan2(item["poi"]["h"] - item["execute_h"], 20.0))
+        assert tilt == pytest.approx(passes[wp["pass"] - 1]["gimbal"], abs=0.01)
+
+
+def test_raised_orbit_faces_the_same_spot(tmp_path):
+    passes = default_orbits(11.0)[:1]
+    wps = mission(passes)
+    before = aim_height(wps[0])
+    for wp in wps:
+        wp["execute_h"] += 7.0
+        wp["raised_m"] = 7.0
+    reaim_raised_orbits(wps, passes)
+    assert aim_height(wps[0]) == pytest.approx(before, abs=0.6)
+
+
+def test_aim_height_for_level_and_straight_down_cameras():
+    wp = dict(mission(default_orbits(11.0))[0])
+    assert aim_height(dict(wp, gimbal=0)) == pytest.approx(wp["execute_h"])
+    assert aim_height(dict(wp, gimbal=-90)) == aim_height(dict(wp, gimbal=-85))
 
 
 def test_grid_part_is_written_the_same_with_and_without_an_orbit(tmp_path, fixed_time):
