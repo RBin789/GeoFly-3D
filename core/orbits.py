@@ -25,6 +25,7 @@ CLOSE_TO_BUILDING_M = 5.0    # nearer than this to the building's outline gives 
 SAME_ORBIT_M = 3.0           # orbits closer than this in both height and radius see the same thing
 MIN_HEIGHT_M = 5.0
 MIN_AGL_M = 2.0
+STEEPEST_AIM_DEG = -85        # straight down never meets the building's middle axis
 # Shortest gap between photos flown without late photos on the Lito X1 (12 MP). Orbits set
 # their own speed, so they use this rather than the camera profile's 2 s estimate.
 PROVEN_INTERVAL_S = 2.75
@@ -65,6 +66,16 @@ def reaimed_gimbal(gimbal, radius, rise=0.0, new_radius=None):
         return -90
     drop = radius * math.tan(math.radians(-gimbal)) + rise
     return -int(round(math.degrees(math.atan2(drop, new_radius or radius))))
+
+
+def aim_height(wp):
+    """Height above Home at which the camera, at its planned tilt, meets the building's middle axis.
+
+    The drone points the camera at this height itself. DJI Fly drops the gimbal actions of
+    waypoints that face a point, so the tilt has to come from here.
+    """
+    distance = math.hypot(wp["point"].x() - wp["poi"].x(), wp["point"].y() - wp["poi"].y())
+    return float(wp["execute_h"]) + distance * math.tan(math.radians(max(STEEPEST_AIM_DEG, wp["gimbal"])))
 
 
 def photo_count(step_deg):

@@ -114,9 +114,9 @@ Orbits are level circles around one building, with the camera always facing its 
 - **Obstacles:** the check covers orbits too. An orbit stays level, so one tall tree raises the whole circle, and the camera is tilted to face the same spot. The clearance also counts from bare ground: with 10 m, nothing flies below 10 m. The panel says which orbits were raised, and warns when two end up at the same height.
 - **Drones:** not available for the Mini 4 Pro, because how its file format faces a point has not been confirmed.
 
-In the KMZ, "face a point" is written the way DJI Fly writes it. Missions without orbits are exported exactly as before.
+In the KMZ, "face a point" is written the way DJI Fly writes it, except for the point's height, which is set so that facing it gives the planned tilt. Missions without orbits are exported exactly as before.
 
-> **Orbits have not been flown yet.** Try one orbit in the open, together with a small grid, before flying near a building. Check that the camera keeps facing the centre and that the speed changes.
+> **The orbit camera tilt has not been confirmed in flight yet.** On the first flight (Lito X1) the drone flew the circles and faced the building correctly, but the camera stayed level. This version sets the tilt another way. Try one orbit in the open first and check that the photos look down at the building. Also check that DJI Fly shows the same number of waypoints as the plugin.
 
 ## Tilted camera and edges
 

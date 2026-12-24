@@ -4,6 +4,7 @@ import math
 
 from .dji_exporter import MAX_WAYPOINTS_PER_KMZ
 from .flight import path_distance_m, path_seconds
+from .orbits import aim_height
 
 DUPLICATE_TOLERANCE_M = 0.05
 
@@ -59,8 +60,7 @@ def export_points(waypoints, to_wgs84):
         if "speed" in wp:
             item["speed"] = wp["speed"]
         if "poi" in wp:
-            # DJI Fly gave the point the same height as the waypoint that faces it.
             poi = to_wgs84.transform(wp["poi"])
-            item["poi"] = {"lon": poi.x(), "lat": poi.y(), "h": item["execute_h"]}
+            item["poi"] = {"lon": poi.x(), "lat": poi.y(), "h": aim_height(wp)}
         data.append(item)
     return data
