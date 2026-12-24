@@ -434,3 +434,23 @@ def test_export_refuses_after_a_pass_changed(dock, monkeypatch):
     monkeypatch.setattr(dock_module.QFileDialog, "getSaveFileName", lambda *a: pytest.fail("must not save"))
     dock.export()
     assert "passes changed" in dock.shown_messages[-1][1]
+
+
+def test_own_speeds_option_reaches_the_export(dock, tmp_path, monkeypatch):
+    import geofly_qgis.dock as dock_module
+    assert not dock.own_speeds.isChecked(), "off by default"
+    seen = []
+    monkeypatch.setattr(dock_module, "export_kmz", lambda *a, **k: seen.append(k["own_speeds"]) or ["m.kmz"])
+    monkeypatch.setattr(dock_module.QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / "m.kmz"), ""))
+    yes = dock_module.QMessageBox.StandardButton.Yes
+    monkeypatch.setattr(dock_module.QMessageBox, "question", lambda *a: yes)
+    dock.drone.setCurrentIndex(dock.drone.findText("DJI Lito X1"))
+    dock.iface.layer = polygon_layer()
+    dock.load_selected_polygon()
+    dock.generate()
+    dock.export()
+    dock.own_speeds.setChecked(True)
+    dock.export()
+    assert seen == [False, True], dock.shown_messages
+    dock.drone.setCurrentIndex(dock.drone.findText("DJI Mini 4 Pro"))
+    assert not dock.own_speeds.isEnabled()

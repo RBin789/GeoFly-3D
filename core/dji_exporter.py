@@ -7,6 +7,7 @@ ORBITS_UNSUPPORTED = (
     "Orbits are not available for the DJI Mini 4 Pro: how its file format faces a point has not been confirmed."
 )
 MAX_HOVER_S = 30  # DJI Fly allows 0-30 s of hover per waypoint
+MIN_GLOBAL_SPEED_MS, MAX_GLOBAL_SPEED_MS = 0.1, 15.0  # DJI Fly's limits
 WPML_NS_LEGACY = "http://www.dji.com/wpmz/1.0.6"
 WPML_NS_NATIVE = "http://www.uav.com/wpmz/1.0.2"
 
@@ -53,6 +54,23 @@ DJI_FLY_PROFILES = {
 
 def supports_orbits(profile_key):
     return get_dji_fly_profile(profile_key)["format"] == "native_djifly_102"
+
+
+def supports_own_speeds(profile_key):
+    return get_dji_fly_profile(profile_key)["format"] == "native_djifly_102"
+
+
+def separate_global_speed(waypoints, speed):
+    """The nearest global speed that no waypoint uses.
+
+    DJI Fly treats a waypoint whose speed equals the global speed as following it, so
+    changing the global speed in the app changes those waypoints too.
+    """
+    used = {round(wp.get("speed", speed), 1) for wp in waypoints}
+    steps = range(1, len(used) + 2)
+    higher = [round(speed + 0.1 * n, 1) for n in steps]
+    lower = [round(speed - 0.1 * n, 1) for n in steps]
+    return next(v for v in higher + lower if v not in used and MIN_GLOBAL_SPEED_MS <= v <= MAX_GLOBAL_SPEED_MS)
 
 
 def get_dji_fly_profile(profile_key):
@@ -352,7 +370,7 @@ def _native_heading(wp):
     return "towardPOI", f'{poi["lat"]:.6f},{poi["lon"]:.6f},{poi["h"]:.6f}'
 
 
-def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, hover_s=0):
+def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, hover_s=0, global_speed=None):
     # The skeleton below replicates the pattern observed in the native KMZ files provided by the user.
     # The only additions are the takePhoto actions required for GeoFly mapping.
     #
@@ -420,7 +438,7 @@ def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, ho
     return f'''<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:wpml="{WPML_NS_NATIVE}">
   <Document>
-    {_native_mission_config(speed, dji_profile)}
+    {_native_mission_config(speed if global_speed is None else global_speed, dji_profile)}
     <Folder>
       <wpml:templateId>0</wpml:templateId>
       <wpml:executeHeightMode>relativeToStartPoint</wpml:executeHeightMode>
@@ -454,11 +472,12 @@ def validate_waypoints(waypoints):
             raise ValueError(f"Waypoint {i}: executeHeight below 2 m.")
 
 
-def _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile, hover_s=0):
+def _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile, hover_s=0, own_speeds=False):
     profile = get_dji_fly_profile(dji_profile)
     if profile["format"] == "native_djifly_102":
-        template = _build_native_template(speed, dji_profile)
-        waylines = _build_native_waylines(chunk, speed, gimbal_pitch, dji_profile, hover_s)
+        global_speed = separate_global_speed(chunk, speed) if own_speeds else speed
+        template = _build_native_template(global_speed, dji_profile)
+        waylines = _build_native_waylines(chunk, speed, gimbal_pitch, dji_profile, hover_s, global_speed)
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr("wpmz/template.kml", template.encode("utf-8"))
             z.writestr("wpmz/waylines.wpml", waylines.encode("utf-8"))
@@ -487,7 +506,7 @@ def validate_hover(hover_s):
 
 
 def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=-90, dji_profile="mini4pro",
-               hover_s=0, chunks=None):
+               hover_s=0, chunks=None, own_speeds=False):
     """Write the mission as one or more DJI Fly KMZ files and return their paths.
 
     hover_s adds a hover of that many whole seconds at every photo waypoint (0 = none,
@@ -496,12 +515,17 @@ def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=
     chunks, if given, is the list of waypoint lists to write as separate flights (for
     example the battery-sized flights from core.flight_time.plan_flights); otherwise
     the mission is cut every MAX_WAYPOINTS_PER_KMZ waypoints.
+
+    own_speeds writes a global speed that differs from every waypoint's, so that DJI Fly
+    shows the waypoints with speeds of their own (native format only).
     """
     validate_waypoints(waypoints_wgs84)
     validate_hover(hover_s)
     get_dji_fly_profile(dji_profile)
     if not supports_orbits(dji_profile) and any("poi" in wp for wp in waypoints_wgs84):
         raise ValueError(ORBITS_UNSUPPORTED)
+    if own_speeds and not supports_own_speeds(dji_profile):
+        raise ValueError("Own waypoint speeds are not available for the DJI Mini 4 Pro.")
     if chunks is None:
         chunks = [waypoints_wgs84[i:i + MAX_WAYPOINTS_PER_KMZ]
                   for i in range(0, len(waypoints_wgs84), MAX_WAYPOINTS_PER_KMZ)]
@@ -513,6 +537,6 @@ def export_kmz(output_path, waypoints_wgs84, global_height, speed, gimbal_pitch=
         base = output_path
     for part_idx, chunk in enumerate(chunks, start=1):
         path = f"{base}_part_{part_idx:02d}.kmz" if len(chunks) > 1 else f"{base}.kmz"
-        _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile, hover_s)
+        _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile, hover_s, own_speeds)
         outputs.append(path)
     return outputs

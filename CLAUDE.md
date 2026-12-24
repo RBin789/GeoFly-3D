@@ -47,6 +47,7 @@ Working rules for this repository (a fork of GeoFly-QGIS, a QGIS plugin).
 - Waypoints carry `point` (metric CRS), `execute_h`, `photo`, `grid`, `row`, `pass` and `gimbal`. Flights are split only where `grid` or `row` changes, so every flight line needs its own pair.
 - Orbit waypoints also carry `poi`, `speed` (for the leg that leaves the waypoint) and `level` (the obstacle check raises waypoints that share it together).
 - On orbits the camera tilt comes from the height of `waypointPoiPoint` (`aim_height`), because DJI Fly drops gimbal actions on waypoints that face a point. Confirmed in flight on the Lito X1.
+- DJI Fly makes a waypoint whose `waypointSpeed` equals `globalTransitionalSpeed` follow the global speed.
 - DJI Fly allows 200 waypoints per file.
 - The Lito X1 flies through waypoints without stopping, even though the KMZ asks it to stop. Use hover to make it wait.
 - In the native KMZ, `<coordinates>` is longitude,latitude but `waypointPoiPoint` is latitude,longitude,altitude.

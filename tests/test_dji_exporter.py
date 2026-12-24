@@ -16,6 +16,7 @@ from geofly_qgis.core.dji_exporter import (
     DJI_FLY_PROFILES,
     MAX_WAYPOINTS_PER_KMZ,
     export_kmz,
+    separate_global_speed,
     get_dji_fly_profile,
     validate_waypoints,
 )
@@ -230,3 +231,33 @@ def test_one_chunk_matches_default_export(tmp_path, fixed_time):
 def test_bad_chunks(tmp_path, chunks, message):
     with pytest.raises(ValueError, match=message):
         export_kmz(str(tmp_path / "m"), sample_waypoints(3), 50.0, 5.0, dji_profile="litox1", chunks=chunks)
+
+
+# --- speeds of their own -------------------------------------------------------------
+
+
+def speeds(path):
+    files = read_kmz(path)
+    values = {name: re.findall(r"<wpml:globalTransitionalSpeed>(.*?)<", text) for name, text in files.items()}
+    return values, re.findall(r"<wpml:waypointSpeed>(.*?)<", waylines_text(path))
+
+
+def test_own_speeds_change_only_the_global_speed(tmp_path, fixed_time):
+    wps = sample_waypoints(6)
+    wps[4]["speed"] = 2.2
+    plain = export_kmz(str(tmp_path / "a"), wps, 50.0, 2.1, dji_profile="litox1")[0]
+    own = export_kmz(str(tmp_path / "b"), wps, 50.0, 2.1, dji_profile="litox1", own_speeds=True)[0]
+    assert speeds(own)[0] == {"wpmz/template.kml": ["2.3"], "wpmz/waylines.wpml": ["2.3"]}
+    assert speeds(own)[1] == ["2.1"] * 4 + ["2.2", "2.1"]
+    changed = {name: text.replace("Speed>2.3<", "Speed>2.1<") for name, text in read_kmz(own).items()}
+    assert changed == read_kmz(plain)
+
+
+@pytest.mark.parametrize("speed, expected", [(15.0, 14.9), (0.5, 0.6)])
+def test_own_speeds_stay_within_dji_limits(speed, expected):
+    assert separate_global_speed(sample_waypoints(3), speed) == expected
+
+
+def test_own_speeds_not_for_mini4pro(tmp_path):
+    with pytest.raises(ValueError, match="Mini 4 Pro"):
+        export_kmz(str(tmp_path / "m"), sample_waypoints(3), 50.0, 5.0, dji_profile="mini4pro", own_speeds=True)
