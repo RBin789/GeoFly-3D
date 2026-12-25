@@ -11,7 +11,14 @@ from qgis.core import Qgis, QgsGeometry, QgsPointXY, QgsRectangle
 
 from .cameras import DEFAULT_ASPECT, STRAIGHT_DOWN_DEG, spacing_for_camera
 from .clearance import DEFAULT_CLEARANCE_M
-from .orbits import DEFAULT_RADIUS_M, PROVEN_INTERVAL_S, default_orbits, is_orbit
+from .orbits import (
+    DEFAULT_RADIUS_M,
+    MIN_BUILDING_HEIGHT_M,
+    PROVEN_INTERVAL_S,
+    default_orbits,
+    ground_beside,
+    is_orbit,
+)
 from .passes import pass_spacing
 from .photo_timing import MIN_SPEED_MS, suggested_speed_ms
 
@@ -25,10 +32,7 @@ SIDE_OVERLAP_PCT = 70
 OBLIQUE_GIMBAL_DEG = -45
 MIN_ALTITUDE_M = 10
 MAX_ALTITUDE_M = 120             # the usual legal limit; the pass can still be set higher by hand
-MIN_BUILDING_HEIGHT_M = 2.0      # a lower reading is not a building
 ROOF_CELLS = 20                  # the outline is read in at most this many squares each way
-GROUND_POINTS = 8
-GROUND_WINDOW_M = 2.0
 
 
 def altitude_for_detail(detail_cm, profile, aspect=DEFAULT_ASPECT, building_height=None):
@@ -87,26 +91,16 @@ def building_height_from_surface(surface, building_metric):
     show it to the user before relying on it.
     """
     if building_metric.type() == Qgis.GeometryType.Point:
-        centre, reach = QgsPointXY(building_metric.asPoint()), DEFAULT_RADIUS_M
+        centre = QgsPointXY(building_metric.asPoint())
         cells = [QgsRectangle(centre.x() - 1, centre.y() - 1, centre.x() + 1, centre.y() + 1)]
-        ring = QgsGeometry.fromPointXY(centre).buffer(reach, 16)
     else:
         cells = _cells_inside(building_metric)
-        ring = building_metric.convexHull().buffer(2 * GROUND_WINDOW_M, 4)
     tops = [surface.window(c.xMinimum(), c.yMinimum(), c.xMaximum(), c.yMaximum())[1] for c in cells]
     tops = [t for t in tops if t is not None]
-    edge = QgsGeometry.fromPolylineXY(ring.asPolygon()[0])
-    grounds = []
-    for i in range(GROUND_POINTS):
-        p = edge.interpolate(edge.length() * i / GROUND_POINTS).asPoint()
-        low = surface.window(p.x() - GROUND_WINDOW_M, p.y() - GROUND_WINDOW_M,
-                             p.x() + GROUND_WINDOW_M, p.y() + GROUND_WINDOW_M)[0]
-        if low is not None:
-            grounds.append(low)
-    if not tops or not grounds:
+    ground = ground_beside(surface, building_metric)
+    if not tops or ground is None:
         return None
-    grounds.sort()
-    height = max(tops) - grounds[(len(grounds) - 1) // 2]
+    height = max(tops) - ground
     return height if height >= MIN_BUILDING_HEIGHT_M else None
 
 

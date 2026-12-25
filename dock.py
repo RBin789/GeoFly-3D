@@ -75,6 +75,7 @@ from .core.orbits import (
     ORBIT_KEYS,
     WALL_DISTANCE_M,
     apply_orbit_heights,
+    building_ground,
     default_orbits,
     is_orbit,
     orbit_speed_ms,
@@ -113,6 +114,7 @@ class GeoFlyDock(QDockWidget):
         self._suggested_speed = None
         self._suggested_hover = None
         self.obstacle_report = None
+        self.terrain_warnings = []
         self.passes = []
         self.mission_passes = []
         self.building = None         # (point or outline geometry, its CRS)
@@ -295,7 +297,7 @@ class GeoFlyDock(QDockWidget):
         terrain_lay = QGridLayout(terrain_box)
         self.terrain = QCheckBox("Keep constant AGL using raster")
         self.dem = QComboBox()
-        self.dem.setToolTip("Elevation raster (DEM/DTM) used for terrain following.")
+        self.dem.setToolTip("Bare-ground raster (DTM) used for terrain following. A DSM would count roofs and trees as ground.")
         self.btn_refresh = QPushButton("Refresh")
         self.btn_refresh.setToolTip("Refresh the list of raster layers.")
         terrain_lay.addWidget(self.terrain, 0, 0, 1, 3)
@@ -620,11 +622,14 @@ class GeoFlyDock(QDockWidget):
         """(centre, distance to the farthest corner) in the metric CRS; the distance is None for a clicked point."""
         if self.building is None or self.metric_crs is None:
             return None, None
-        geom, crs = self.building
-        geom = transform_geometry(geom, crs, self.metric_crs)
+        geom = self._building_geometry()
         if geom.type() == Qgis.GeometryType.Point:
             return QgsPointXY(geom.asPoint()), None
         return outline_centre_and_reach(geom)
+
+    def _building_geometry(self):
+        geom, crs = self.building
+        return transform_geometry(geom, crs, self.metric_crs)
 
     def _set_building(self, geom, crs):
         self.building = (QgsGeometry(geom), crs)
@@ -913,6 +918,28 @@ class GeoFlyDock(QDockWidget):
         layer_id = self.dem.currentData()
         return QgsProject.instance().mapLayer(layer_id) if layer_id else None
 
+    def _check_terrain_raster(self, dem, orbits):
+        """Warn when the raster to follow holds roofs and trees instead of bare ground."""
+        if dem is None:
+            return []
+        roof = building_ground(
+            dem, self.metric_crs, self._building_metric()[0], self._building_geometry()
+        )[1] if orbits else 0.0
+        if roof:
+            found = f'"{dem.name()}" shows the building {roof:.0f} m above the ground beside it'
+        elif dem.id() == self.dsm.currentData():
+            found = f'"{dem.name()}" is also chosen as the DSM'
+        else:
+            return []
+        text = (
+            f"{found}, so terrain following uses roofs and trees as ground, and the grids rise and dip over them. "
+            f"Choose a bare-ground DTM, or turn terrain following off if the ground is nearly flat."
+        )
+        return [text + (" The orbits use the ground beside the building." if roof else "")]
+
+    def _terrain_text(self):
+        return "".join(f"\n⚠ {w}" for w in self.terrain_warnings)
+
     def _apply_obstacles(self, waypoints):
         """Raise the route over obstacles. Returns the check's results, or None when it is off."""
         if not self.obstacles.isChecked():
@@ -1005,13 +1032,18 @@ class GeoFlyDock(QDockWidget):
                 else:
                     apply_constant_height(in_pass, settings["altitude"])
             if orbits:
-                orbit_ground = apply_orbit_heights(waypoints, passes, dem, self.metric_crs, self.home_metric)
+                orbit_ground = apply_orbit_heights(
+                    waypoints, passes, dem, self.metric_crs, self.home_metric, self._building_geometry(),
+                    obstacles_checked=self.obstacles.isChecked(),
+                )
                 home_ground = orbit_ground if home_ground is None else home_ground
                 self._set_orbit_speeds(waypoints, passes)
+            terrain_warnings = self._check_terrain_raster(dem, orbits)
             obstacle_report = self._apply_obstacles(waypoints)
             self.raised_orbits = reaim_raised_orbits(waypoints, passes) if orbits and obstacle_report else []
 
             self.obstacle_report = obstacle_report
+            self.terrain_warnings = terrain_warnings
             self.segments = segments
             self.waypoints = waypoints
             self.mission_passes = passes
@@ -1028,7 +1060,7 @@ class GeoFlyDock(QDockWidget):
             self.lbl_status.setText(
                 f'{profile["drone"]} / {profile["mode"]} | Mission: {passes_txt}{len(waypoints)} waypoints | '
                 f'{photos} photos | {dist/1000:.2f} km{gsd}{terrain_txt}\n'
-                f'{self._flights_text(flights)}{self._mission_timing_text()}{self._obstacles_text()}{self._orbits_text(flights)}'
+                f'{self._flights_text(flights)}{self._mission_timing_text()}{self._terrain_text()}{self._obstacles_text()}{self._orbits_text(flights)}'
             )
             self.btn_export.setEnabled(True)
         except Exception as exc:
@@ -1148,7 +1180,7 @@ class GeoFlyDock(QDockWidget):
                     "The settings changed how the mission is split into flights. "
                     "Generate the mission again so each flight is checked for obstacles."
                 )
-            warnings = self._obstacle_warnings() + self._orbit_warnings(flights)
+            warnings = self.terrain_warnings + self._obstacle_warnings() + self._orbit_warnings(flights)
             if warnings:
                 answer = QMessageBox.question(
                     self,

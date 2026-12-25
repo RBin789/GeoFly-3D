@@ -454,3 +454,14 @@ def test_own_speeds_option_reaches_the_export(dock, tmp_path, monkeypatch):
     assert seen == [False, True], dock.shown_messages
     dock.drone.setCurrentIndex(dock.drone.findText("DJI Mini 4 Pro"))
     assert not dock.own_speeds.isEnabled()
+
+
+def test_same_raster_for_terrain_and_obstacles_is_reported(dock, tmp_path):
+    obstacle_mission(dock, tmp_path)
+    dock.dem.setCurrentIndex(dock.dem.findData(dock.dsm.currentData()))
+    dock.generate()
+    assert "bare-ground DTM" not in dock.lbl_status.text(), "terrain following is off"
+    dock.terrain.setChecked(True)
+    dock.generate()
+    assert not dock.shown_messages
+    assert "is also chosen as the DSM" in dock.lbl_status.text()
