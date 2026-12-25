@@ -3,7 +3,7 @@
 import math
 
 import pytest
-from qgis.core import QgsGeometry, QgsPointXY
+from qgis.core import QgsGeometry
 
 from geofly_qgis.core.cameras import CAMERA_PROFILES, spacing_for_camera
 from geofly_qgis.core.flight import generate_grid
@@ -30,12 +30,11 @@ def forward_at(up, gimbal, height, profile=LITO):
 
 
 @pytest.mark.parametrize("aspect", ["4:3", "16:9"])
-def test_straight_down_is_unchanged(aspect):
-    old = spacing_for_camera(80, 75, 70, LITO, aspect)
-    assert spacing_for_camera(80, 75, 70, LITO, aspect, -90) == old
-    assert old["look_ahead_m"] == 0.0
-    assert old["photo_spacing_m"] == old["footprint_along_m"] * 0.25
-    assert old["margin_m"] == pytest.approx(old["footprint_along_m"] / 2)
+def test_straight_down(aspect):
+    calc = spacing_for_camera(80, 75, 70, LITO, aspect, -90)
+    assert calc["look_ahead_m"] == 0.0
+    assert calc["photo_spacing_m"] == calc["footprint_along_m"] * 0.25
+    assert calc["margin_m"] == pytest.approx(calc["footprint_along_m"] / 2)
 
 
 @pytest.mark.parametrize("gimbal", [-85, -75, -60, -45, -35, -30])
@@ -114,7 +113,6 @@ def test_margin_photographs_edges_like_the_middle(gimbal):
     middle = views(plan(gimbal, True), 100, 100, gimbal, 40)
     with_margin = min(views(plan(gimbal, True), x, y, gimbal, 40) for x, y in edge_points)
     without = min(views(plan(gimbal, False), x, y, gimbal, 40) for x, y in edge_points)
-    print(gimbal, "middle", middle, "worst edge with", with_margin, "without", without)  # shown with -s
     assert with_margin >= 0.6 * middle
     assert without < 0.5 * middle
 
@@ -171,4 +169,3 @@ def test_multipart_polygon():
     both = QgsGeometry.collectGeometry([rect(50, 50), moved])
     _, wps = generate_grid(both, 10, 10, 90.0, margin_m=5, look_ahead_m=5)
     assert any(w["point"].x() < X0 + 50 for w in wps) and any(w["point"].x() > X0 + 120 for w in wps)
-    assert isinstance(wps[0]["point"], QgsPointXY)

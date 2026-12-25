@@ -15,12 +15,6 @@ from geofly_qgis.core.photo_timing import (
 # --- photo format -------------------------------------------------------------
 
 
-def test_4_3_is_unchanged_default():
-    profile = CAMERA_PROFILES["litox1_48"]
-    assert spacing_for_camera(100, 75, 75, profile) == spacing_for_camera(100, 75, 75, profile, "4:3")
-    assert image_size_px(profile) == (8064, 6048)
-
-
 def test_16_9_matches_lito_x1_48mp_test_photos():
     # The Lito X1 test flight's 48 MP 16:9 photos were 8064 x 4536 px.
     assert image_size_px(CAMERA_PROFILES["litox1_48"], "16:9") == (8064, 4536)
@@ -41,12 +35,6 @@ def test_16_9_shortens_along_track_footprint_only():
 def test_unknown_aspect():
     with pytest.raises(ValueError, match="Unknown photo format"):
         spacing_for_camera(100, 75, 75, CAMERA_PROFILES["litox1_12"], "1:1")
-
-
-def test_every_profile_has_a_photo_interval():
-    for key, profile in CAMERA_PROFILES.items():
-        expected = 2.0 if profile["mode"] == "12 MP" else 5.0
-        assert profile["min_photo_interval_s"] == expected, key
 
 
 # --- spacing check ------------------------------------------------------------

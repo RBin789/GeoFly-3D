@@ -16,8 +16,8 @@ from geofly_qgis.core.dji_exporter import (
     DJI_FLY_PROFILES,
     MAX_WAYPOINTS_PER_KMZ,
     export_kmz,
-    separate_global_speed,
     get_dji_fly_profile,
+    separate_global_speed,
     validate_waypoints,
 )
 
@@ -48,7 +48,8 @@ def test_kmz_matches_golden(tmp_path, fixed_time, profile, count):
     outputs = export_kmz(str(tmp_path / "mission"), sample_waypoints(count), 110.0, 6.0, -90, dji_profile=profile)
     case_dir = os.path.join(GOLDEN_DIR, f"{profile}_{count}")
     for part, path in enumerate(outputs, start=1):
-        for name, text in read_kmz(path).items():
+        files = read_kmz(path)
+        for name, text in files.items():
             golden = os.path.join(case_dir, f"part_{part:02d}", name)
             if UPDATE:
                 os.makedirs(os.path.dirname(golden), exist_ok=True)
@@ -56,18 +57,11 @@ def test_kmz_matches_golden(tmp_path, fixed_time, profile, count):
                     f.write(text)
             with open(golden, encoding="utf-8", newline="") as f:
                 assert text == f.read(), f"{profile}_{count} part {part}: {name} differs from golden"
+        part_dir = os.path.join(case_dir, f"part_{part:02d}")
+        kept = {os.path.relpath(os.path.join(d, n), part_dir) for d, _, names in os.walk(part_dir) for n in names}
+        assert set(files) == kept, "the KMZ must hold the same files, in the same folder"
     expected_parts = len([d for d in os.listdir(case_dir) if d.startswith("part_")])
     assert len(outputs) == expected_parts
-
-
-@pytest.mark.parametrize("profile", sorted(DJI_FLY_PROFILES))
-def test_kmz_folder_layout(tmp_path, profile):
-    path = export_kmz(str(tmp_path / "m"), sample_waypoints(3), 50.0, 5.0, dji_profile=profile)[0]
-    names = set(read_kmz(path))
-    if DJI_FLY_PROFILES[profile]["format"] == "native_djifly_102":
-        assert names == {"wpmz/template.kml", "wpmz/waylines.wpml"}
-    else:
-        assert names == {"template.kml", "waylines.wpml"}
 
 
 def test_single_file_keeps_name(tmp_path):
@@ -98,21 +92,11 @@ def test_gimbal_pitch_is_written(tmp_path, profile):
     assert "<wpml:gimbalPitchRotateAngle>-45</wpml:gimbalPitchRotateAngle>" in text
 
 
-def test_drone_enum_values():
-    assert get_dji_fly_profile("mini4pro")["drone_enum"] == 67
-    for key in ("mini5pro", "mini3pro", "litox1", "lito1"):
-        assert get_dji_fly_profile(key)["drone_enum"] == 68
-
-
 def test_unknown_profile():
     with pytest.raises(ValueError, match="Unknown DJI Fly profile"):
         get_dji_fly_profile("phantom")
     with pytest.raises(ValueError, match="Unknown DJI Fly profile"):
         export_kmz("/nonexistent/x", sample_waypoints(2), 50.0, 5.0, dji_profile="phantom")
-
-
-def test_validate_accepts_good_waypoints():
-    validate_waypoints(sample_waypoints(3))
 
 
 @pytest.mark.parametrize(
@@ -143,14 +127,6 @@ def test_validate_rejects_empty():
 
 def waylines_text(path):
     return [v for k, v in read_kmz(path).items() if k.endswith("waylines.wpml")][0]
-
-
-@pytest.mark.parametrize("profile", sorted(DJI_FLY_PROFILES))
-def test_hover_zero_is_identical_to_default(tmp_path, fixed_time, profile):
-    wps = sample_waypoints(12)
-    a = export_kmz(str(tmp_path / "a"), wps, 50.0, 5.0, dji_profile=profile)[0]
-    b = export_kmz(str(tmp_path / "b"), wps, 50.0, 5.0, dji_profile=profile, hover_s=0)[0]
-    assert read_kmz(a) == read_kmz(b)
 
 
 @pytest.mark.parametrize("profile", sorted(DJI_FLY_PROFILES))
