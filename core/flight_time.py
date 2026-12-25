@@ -15,17 +15,15 @@ import math
 from .dji_exporter import MAX_WAYPOINTS_PER_KMZ
 from .flight import path_seconds
 
-FLIGHT_TIME_DEFAULTS = {
-    "takeoff_s": 20.0,     # motors on, lift off, mission start
-    "climb_ms": 3.0,       # vertical speed up to the first waypoint
-    "descent_ms": 2.0,     # vertical speed down after returning home
-    "landing_s": 20.0,     # final slow descent and motors off
-    "return_ms": 8.0,      # horizontal speed flying back to Home
-    "turn_s": 1.0,         # extra time per sharp turn (over 45°)
-}
+TAKEOFF_S = 20.0         # motors on, lift off, mission start
+CLIMB_MS = 3.0           # vertical speed up to the first waypoint
+DESCENT_MS = 2.0         # vertical speed down after returning home
+LANDING_S = 20.0         # final slow descent and motors off
+RETURN_MS = 8.0          # horizontal speed flying back to Home
+TURN_S = 1.0             # extra time per sharp turn
 DEFAULT_RESERVE_PCT = 20
-TURN_ANGLE_DEG = 45.0
-MIN_LEG_M = 0.5
+TURN_ANGLE_DEG = 45.0    # a heading change above this is a sharp turn
+MIN_LEG_M = 0.5          # shorter legs have no meaningful heading
 
 
 def _xy(wp):
@@ -37,8 +35,8 @@ def _dist(a, b):
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def count_turns(waypoints, angle_deg=TURN_ANGLE_DEG):
-    """Number of heading changes sharper than angle_deg along the route (very short legs ignored)."""
+def count_turns(waypoints):
+    """Number of heading changes sharper than TURN_ANGLE_DEG along the route (very short legs ignored)."""
     headings = []
     for a, b in zip(waypoints, waypoints[1:]):
         (ax, ay), (bx, by) = _xy(a), _xy(b)
@@ -47,34 +45,33 @@ def count_turns(waypoints, angle_deg=TURN_ANGLE_DEG):
     turns = 0
     for h0, h1 in zip(headings, headings[1:]):
         change = abs(h1 - h0) % 360.0
-        if min(change, 360.0 - change) > angle_deg:
+        if min(change, 360.0 - change) > TURN_ANGLE_DEG:
             turns += 1
     return turns
 
 
-def _height_delay(a, b, speed_ms, p):
+def _height_delay(a, b, speed_ms):
     """Extra seconds on a leg because its height change takes longer than its distance."""
     rise = float(b.get("execute_h", 0.0)) - float(a.get("execute_h", 0.0))
-    vertical = rise / p["climb_ms"] if rise > 0 else -rise / p["descent_ms"]
+    vertical = rise / CLIMB_MS if rise > 0 else -rise / DESCENT_MS
     return max(0.0, vertical - _dist(_xy(a), _xy(b)) / max(0.1, speed_ms))
 
 
-def route_seconds(waypoints, speed_ms, hover_s=0, params=None):
+def route_seconds(waypoints, speed_ms, hover_s=0):
     """Time to fly the waypoints themselves, from the first to the last.
 
     A leg that climbs or descends steeply takes as long as its height change does.
     """
-    p = dict(FLIGHT_TIME_DEFAULTS, **(params or {}))
     photos = sum(1 for wp in waypoints if wp.get("photo"))
     return (
         path_seconds(waypoints, speed_ms)
-        + sum(_height_delay(a, b, a.get("speed", speed_ms), p) for a, b in zip(waypoints, waypoints[1:]))
+        + sum(_height_delay(a, b, a.get("speed", speed_ms)) for a, b in zip(waypoints, waypoints[1:]))
         + photos * max(0, hover_s)
-        + count_turns(waypoints) * p["turn_s"]
+        + count_turns(waypoints) * TURN_S
     )
 
 
-def flight_seconds(waypoints, home_xy, speed_ms, hover_s=0, params=None):
+def flight_seconds(waypoints, home_xy, speed_ms, hover_s=0):
     """Whole flight: take-off, climb, fly to start, route, return, descend, land.
 
     home_xy is the Home point (x, y) in the same metric CRS as the waypoints.
@@ -82,16 +79,15 @@ def flight_seconds(waypoints, home_xy, speed_ms, hover_s=0, params=None):
     """
     if not waypoints:
         return 0.0
-    p = dict(FLIGHT_TIME_DEFAULTS, **(params or {}))
     first, last = waypoints[0], waypoints[-1]
-    climb = max(0.0, float(first.get("execute_h", 0.0))) / p["climb_ms"]
-    descent = max(0.0, float(last.get("execute_h", 0.0))) / p["descent_ms"]
+    climb = max(0.0, float(first.get("execute_h", 0.0))) / CLIMB_MS
+    descent = max(0.0, float(last.get("execute_h", 0.0))) / DESCENT_MS
     to_start = _dist(home_xy, _xy(first)) / max(0.1, speed_ms)
-    back_home = _dist(_xy(last), home_xy) / p["return_ms"]
+    back_home = _dist(_xy(last), home_xy) / RETURN_MS
     return (
-        p["takeoff_s"] + climb + to_start
-        + route_seconds(waypoints, speed_ms, hover_s, p)
-        + back_home + descent + p["landing_s"]
+        TAKEOFF_S + climb + to_start
+        + route_seconds(waypoints, speed_ms, hover_s)
+        + back_home + descent + LANDING_S
     )
 
 
@@ -112,15 +108,15 @@ def line_ranges(waypoints):
 
 
 def _line_key(wp):
+    """Waypoints with the same key are on the same flight line."""
     return wp.get("grid"), wp.get("row")
 
 
-def plan_flights(waypoints, home_xy, speed_ms, hover_s, usable_s,
-                 max_waypoints=MAX_WAYPOINTS_PER_KMZ, params=None):
+def plan_flights(waypoints, home_xy, speed_ms, hover_s, usable_s):
     """Split a mission into as few flights as possible, breaking only between flight lines.
 
     Each flight must fit in usable_s seconds (including its own take-off and return)
-    and in max_waypoints. A single line that cannot fit on its own is cut inside the
+    and in one KMZ file. A single line that cannot fit on its own is cut inside the
     line as a last resort, and its flights are marked "cut_line".
     Returns a list of dicts: start, end (inclusive indexes), seconds, waypoints, fits, cut_line.
     """
@@ -128,10 +124,10 @@ def plan_flights(waypoints, home_xy, speed_ms, hover_s, usable_s,
         return []
 
     def seconds(a, b):
-        return flight_seconds(waypoints[a:b + 1], home_xy, speed_ms, hover_s, params)
+        return flight_seconds(waypoints[a:b + 1], home_xy, speed_ms, hover_s)
 
     def fits(a, b):
-        return b - a + 1 <= max_waypoints and seconds(a, b) <= usable_s
+        return b - a + 1 <= MAX_WAYPOINTS_PER_KMZ and seconds(a, b) <= usable_s
 
     flights = []
     current = None  # [start, end, cut] of the flight being built; later lines may still join it

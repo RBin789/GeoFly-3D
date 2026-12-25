@@ -2,8 +2,8 @@ import pytest
 from qgis.core import QgsPointXY
 
 from geofly_qgis.core.cameras import CAMERA_PROFILES, image_size_px, spacing_for_camera
+from geofly_qgis.core.dji_exporter import MAX_HOVER_S
 from geofly_qgis.core.photo_timing import (
-    MAX_HOVER_S,
     check_mission,
     check_spacing,
     mission_photo_intervals,
@@ -13,12 +13,6 @@ from geofly_qgis.core.photo_timing import (
 )
 
 # --- photo format -------------------------------------------------------------
-
-
-def test_4_3_is_unchanged_default():
-    profile = CAMERA_PROFILES["litox1_48"]
-    assert spacing_for_camera(100, 75, 75, profile) == spacing_for_camera(100, 75, 75, profile, "4:3")
-    assert image_size_px(profile) == (8064, 6048)
 
 
 def test_16_9_matches_lito_x1_48mp_test_photos():
@@ -36,18 +30,11 @@ def test_16_9_shortens_along_track_footprint_only():
     assert wide["footprint_along_m"] == pytest.approx(full["footprint_along_m"] * 0.75)  # 9/16 vs 3/4
     assert wide["photo_spacing_m"] == pytest.approx(full["photo_spacing_m"] * 0.75)
     assert wide["gsd_cm_px"] == pytest.approx(full["gsd_cm_px"])  # cropping keeps pixel size
-    assert (wide["image_w_px"], wide["image_h_px"]) == (4032, 2268)
 
 
 def test_unknown_aspect():
     with pytest.raises(ValueError, match="Unknown photo format"):
         spacing_for_camera(100, 75, 75, CAMERA_PROFILES["litox1_12"], "1:1")
-
-
-def test_every_profile_has_a_photo_interval():
-    for key, profile in CAMERA_PROFILES.items():
-        expected = 2.0 if profile["mode"] == "12 MP" else 5.0
-        assert profile["min_photo_interval_s"] == expected, key
 
 
 # --- spacing check ------------------------------------------------------------

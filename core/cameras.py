@@ -19,6 +19,8 @@ ASPECT_RATIOS = {
     "16:9": 9.0 / 16.0,
 }
 DEFAULT_ASPECT = "4:3"
+STRAIGHT_DOWN_DEG = -90
+SHALLOWEST_GROUND_DEG = -30  # above this the photo is mostly horizon and has no useful ground footprint
 
 CAMERA_PROFILES = {
     "mini5pro_12": {
@@ -30,7 +32,6 @@ CAMERA_PROFILES = {
         "image_w_px": 4096,
         "image_h_px": 3072,
         "min_photo_interval_s": 2.0,
-        "export_family": "djifly_native",
         "dji_profile": "mini5pro",
         "note": "1-inch CMOS, 12 MP mode, FOV 84° — native DJI Fly KMZ format confirmed",
     },
@@ -43,7 +44,6 @@ CAMERA_PROFILES = {
         "image_w_px": 8192,
         "image_h_px": 6144,
         "min_photo_interval_s": 5.0,
-        "export_family": "djifly_native",
         "dji_profile": "mini5pro",
         "note": "1-inch CMOS, 50 MP mode, FOV 84° — native DJI Fly KMZ format confirmed",
     },
@@ -56,7 +56,6 @@ CAMERA_PROFILES = {
         "image_w_px": 4032,
         "image_h_px": 3024,
         "min_photo_interval_s": 2.0,
-        "export_family": "djifly_native",
         "dji_profile": "litox1",
         "note": "1/1.3\" CMOS, 12 MP mode, 24 mm equivalent — native DJI Fly KMZ format confirmed",
     },
@@ -69,7 +68,6 @@ CAMERA_PROFILES = {
         "image_w_px": 8064,
         "image_h_px": 6048,
         "min_photo_interval_s": 5.0,
-        "export_family": "djifly_native",
         "dji_profile": "litox1",
         "note": "1/1.3\" CMOS, 48 MP mode, 24 mm equivalent — native DJI Fly KMZ format confirmed",
     },
@@ -82,7 +80,6 @@ CAMERA_PROFILES = {
         "image_w_px": 4000,
         "image_h_px": 3000,
         "min_photo_interval_s": 2.0,
-        "export_family": "djifly_native",
         "dji_profile": "lito1",
         "note": "1/2\" CMOS, 12 MP mode, 26.2 mm equivalent — native DJI Fly KMZ format confirmed",
     },
@@ -95,7 +92,6 @@ CAMERA_PROFILES = {
         "image_w_px": 8000,
         "image_h_px": 6000,
         "min_photo_interval_s": 5.0,
-        "export_family": "djifly_native",
         "dji_profile": "lito1",
         "note": "1/2\" CMOS, 48 MP mode, 26.2 mm equivalent — native DJI Fly KMZ format confirmed",
     },
@@ -108,7 +104,6 @@ CAMERA_PROFILES = {
         "image_w_px": 4032,
         "image_h_px": 3024,
         "min_photo_interval_s": 2.0,
-        "export_family": "mini4pro_djifly",
         "dji_profile": "mini4pro",
         "note": "1/1.3\" CMOS, 12 MP mode — DJI Fly export field-validated",
     },
@@ -121,7 +116,6 @@ CAMERA_PROFILES = {
         "image_w_px": 8064,
         "image_h_px": 6048,
         "min_photo_interval_s": 5.0,
-        "export_family": "mini4pro_djifly",
         "dji_profile": "mini4pro",
         "note": "1/1.3\" CMOS, 48 MP mode — DJI Fly export field-validated",
     },
@@ -134,7 +128,6 @@ CAMERA_PROFILES = {
         "image_w_px": 4032,
         "image_h_px": 3024,
         "min_photo_interval_s": 2.0,
-        "export_family": "djifly_native",
         "dji_profile": "mini3pro",
         "note": "1/1.3\" CMOS, 12 MP mode — native DJI Fly KMZ format confirmed",
     },
@@ -147,7 +140,6 @@ CAMERA_PROFILES = {
         "image_w_px": 8064,
         "image_h_px": 6048,
         "min_photo_interval_s": 5.0,
-        "export_family": "djifly_native",
         "dji_profile": "mini3pro",
         "note": "1/1.3\" CMOS, 48 MP mode — native DJI Fly KMZ format confirmed",
     },
@@ -175,7 +167,8 @@ BATTERY_MINUTES = {
 
 
 def profile_label(profile):
-    return f'{profile["mode"]}'
+    """How the camera list names a profile."""
+    return profile["mode"]
 
 
 def image_size_px(profile, aspect=DEFAULT_ASPECT):
@@ -188,13 +181,10 @@ def image_size_px(profile, aspect=DEFAULT_ASPECT):
 
 
 def _aspect_ratio(aspect):
+    """Height divided by width, or None for the sensor's own shape."""
     if aspect not in ASPECT_RATIOS:
         raise ValueError(f"Unknown photo format: {aspect}")
     return ASPECT_RATIOS[aspect]
-
-
-STRAIGHT_DOWN_DEG = -90
-SHALLOWEST_GROUND_DEG = -30  # above this the photo is mostly horizon and has no useful ground footprint
 
 
 def ground_tilt_rad(gimbal_deg):
@@ -245,10 +235,12 @@ def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, prof
     look_ahead = altitude_agl_m * math.tan(tilt)
     end_early = 0.0
     if tilt > 0:
+        # Positions in the photo, from its centre, as the tangent of the angle from the camera's axis.
         bottom = -sensor_h_mm / focal_mm / 2.0
         nearest = altitude_agl_m * math.tan(tilt + math.atan(bottom))
         end_early = min(look_ahead, margin + nearest)
         shared_from = bottom + (1.0 - front_overlap_pct / 100.0) * sensor_h_mm / focal_mm
+        # The next photo's bottom edge must land on the ground seen at shared_from in this one.
         photo_spacing = altitude_agl_m * (
             math.tan(tilt + math.atan(shared_from)) - math.tan(tilt + math.atan(bottom))
         )
@@ -268,8 +260,4 @@ def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, prof
         "end_early_m": end_early,
         "margin_m": margin,
         "gsd_cm_px": gsd_cm,
-        "gsd_x_cm_px": gsd_x_cm,
-        "gsd_y_cm_px": gsd_y_cm,
-        "image_w_px": image_w_px,
-        "image_h_px": image_h_px,
     }

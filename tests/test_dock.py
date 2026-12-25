@@ -74,6 +74,8 @@ def test_drone_change_updates_camera_list(dock):
         drone = dock.drone.currentData()
         keys = [dock.camera_mode.itemData(j) for j in range(dock.camera_mode.count())]
         assert keys == DRONE_MODES[drone]
+        shown = [dock.camera_mode.itemText(j) for j in range(dock.camera_mode.count())]
+        assert shown == [CAMERA_PROFILES[key]["mode"] for key in keys]
         assert dock._camera_profile() is CAMERA_PROFILES[keys[0]]
 
 

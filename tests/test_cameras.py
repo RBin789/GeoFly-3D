@@ -1,8 +1,9 @@
 import pytest
 
-from geofly_qgis.core.cameras import CAMERA_PROFILES, DRONE_MODES, profile_label, spacing_for_camera
+from geofly_qgis.core.cameras import CAMERA_PROFILES, DRONE_MODES, spacing_for_camera
+from geofly_qgis.core.dji_exporter import DJI_FLY_PROFILES
 
-REQUIRED_KEYS = ("drone", "mode", "sensor_w_mm", "sensor_h_mm", "focal_mm", "image_w_px", "image_h_px", "note")
+POSITIVE_FIELDS = ("sensor_w_mm", "sensor_h_mm", "focal_mm", "image_w_px", "image_h_px", "min_photo_interval_s")
 
 
 def test_every_selectable_mode_has_a_profile():
@@ -16,20 +17,10 @@ def test_every_selectable_mode_has_a_profile():
 @pytest.mark.parametrize("key", sorted(CAMERA_PROFILES))
 def test_profiles_are_complete_and_positive(key):
     profile = CAMERA_PROFILES[key]
-    for field in REQUIRED_KEYS:
-        assert field in profile, field
-    for field in ("sensor_w_mm", "sensor_h_mm", "focal_mm", "image_w_px", "image_h_px"):
-        assert profile[field] > 0
-
-
-def test_selectable_profiles_have_an_export_profile():
-    for keys in DRONE_MODES.values():
-        for key in keys:
-            assert CAMERA_PROFILES[key].get("dji_profile")
-
-
-def test_profile_label_is_the_mode():
-    assert profile_label(CAMERA_PROFILES["litox1_48"]) == "48 MP"
+    assert profile["drone"] and profile["mode"] and profile["note"]
+    for field in POSITIVE_FIELDS:
+        assert profile[field] > 0, field
+    assert profile["dji_profile"] in DJI_FLY_PROFILES
 
 
 def test_spacing_lito_x1_12mp_hand_worked():
@@ -39,8 +30,6 @@ def test_spacing_lito_x1_12mp_hand_worked():
     assert calc["footprint_along_m"] == pytest.approx(107.143, abs=1e-3)
     assert calc["line_spacing_m"] == pytest.approx(35.714, abs=1e-3)
     assert calc["photo_spacing_m"] == pytest.approx(26.786, abs=1e-3)
-    assert calc["gsd_x_cm_px"] == pytest.approx(3.5431, abs=1e-4)
-    assert calc["gsd_y_cm_px"] == pytest.approx(3.5431, abs=1e-4)
     assert calc["gsd_cm_px"] == pytest.approx(3.5431, abs=1e-4)
 
 

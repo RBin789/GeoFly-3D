@@ -34,10 +34,18 @@ class PlanDialog(QDialog):
             if key == AREA or not no_orbits:
                 self.target.addItem(text, key)
         self.target.setToolTip("What the 3D model should show. Choosing a building adds orbits around it.")
-        self.detail = QDoubleSpinBox(); self.detail.setDecimals(1); self.detail.setSingleStep(0.1); self.detail.setRange(0.3, 10); self.detail.setSuffix(" cm/px")
+        self.detail = QDoubleSpinBox()
+        self.detail.setDecimals(1)
+        self.detail.setSingleStep(0.1)
+        self.detail.setRange(0.3, 10)
+        self.detail.setSuffix(" cm/px")
         self.detail.setToolTip("Size on the ground of one photo pixel, looking straight down. Smaller is sharper, but flies lower and longer.")
         self.lbl_height = QLabel("Building height:")
-        self.height = QDoubleSpinBox(); self.height.setDecimals(1); self.height.setRange(2, 200); self.height.setValue(building_height or 8.0); self.height.setSuffix(" m")
+        self.height = QDoubleSpinBox()
+        self.height.setDecimals(1)
+        self.height.setRange(2, 200)
+        self.height.setValue(building_height or 8.0)
+        self.height.setSuffix(" m")
         self.height.setToolTip("From the ground up to the top of the roof.")
         self.lbl_info = QLabel("")
         self.lbl_info.setWordWrap(True)
@@ -70,6 +78,7 @@ class PlanDialog(QDialog):
         self._target_changed()
 
     def _target_changed(self, *_):
+        """Offer the usual detail for the new target, and ask for a height only when there is a building."""
         target = self.target.currentData()
         self.detail.setValue(DEFAULT_DETAIL_CM[target])
         building = target != AREA
@@ -81,6 +90,7 @@ class PlanDialog(QDialog):
         self._update_info()
 
     def _update_info(self, *_):
+        """Say what the choices lead to."""
         target, detail, height = self.values()
         text = self._altitude_text(detail, height)
         if target != AREA:

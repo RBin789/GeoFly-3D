@@ -25,29 +25,35 @@ DEFAULT_STEP_DEG = 10
 WALL_DISTANCE_M = 12.0       # default distance from the building's corners to the orbit
 CLOSE_TO_BUILDING_M = 5.0    # nearer than this to the building's outline gives a warning
 SAME_ORBIT_M = 3.0           # orbits closer than this in both height and radius see the same thing
-MIN_HEIGHT_M = 5.0
-MIN_AGL_M = 2.0
+MIN_HEIGHT_M = 5.0           # lowest default orbit
+MIN_AGL_M = 2.0              # an orbit closer to the ground than this is refused
 MIN_BUILDING_HEIGHT_M = 2.0  # less than this above the ground beside it is not a roof
-GROUND_POINTS = 8
-GROUND_WINDOW_M = 2.0
-STEEPEST_AIM_DEG = -85        # straight down never meets the building's middle axis
+GROUND_POINTS = 8            # places around the building where the ground is read
+GROUND_WINDOW_M = 2.0        # each reads the lowest cell within this distance
+STEEPEST_AIM_DEG = -85       # straight down never meets the building's middle axis
 # Shortest gap between photos flown without late photos on the Lito X1 (12 MP). Orbits set
 # their own speed, so they use this rather than the camera profile's 2 s estimate.
 PROVEN_INTERVAL_S = 2.75
 
 
 def is_orbit(settings):
+    """Whether a pass is an orbit rather than a grid."""
     return "radius" in settings
+
+
+def _numbered_orbits(passes):
+    """(pass number from 1, settings) of the orbits among the passes."""
+    return [(number, p) for number, p in enumerate(passes, start=1) if is_orbit(p)]
 
 
 def default_orbits(building_height_m, radius_m=DEFAULT_RADIUS_M):
     """Three orbits, highest first, each aimed at the building's middle axis."""
     heights = (
-        building_height_m + 19.0,
-        building_height_m + 7.0,
-        max(MIN_HEIGHT_M, building_height_m * 0.7),
+        building_height_m + 19.0,                    # looking down on the roof
+        building_height_m + 7.0,                     # just above the roof
+        max(MIN_HEIGHT_M, building_height_m * 0.7),  # beside the walls
     )
-    aim = building_height_m * 0.25
+    aim = building_height_m * 0.25  # a quarter of the way up the building
     orbits = []
     for height in heights:
         height = float(round(height))
@@ -84,6 +90,7 @@ def aim_height(wp):
 
 
 def photo_count(step_deg):
+    """Photos in one orbit."""
     return max(3, int(round(360.0 / step_deg)))
 
 
@@ -102,6 +109,7 @@ def orbit_speed_ms(settings, speed_ms, hover_s, min_interval_s):
 
 
 def set_orbit_speeds(waypoints, passes, speed_ms, hover_s, min_interval_s):
+    """Give the orbits' waypoints their own speed. The grids keep the mission's."""
     for wp in waypoints:
         settings = passes[wp["pass"] - 1]
         if is_orbit(settings):
@@ -136,8 +144,7 @@ def generate_orbit(centre, settings, home, number, grid_id, entry=False):
 
 def plan_orbits(passes, centre, home, first_grid_id, after_grids):
     """Plan the orbits among the passes, highest first. Returns (segments, waypoints)."""
-    orbits = [(number, p) for number, p in enumerate(passes, start=1) if is_orbit(p)]
-    orbits.sort(key=lambda item: -item[1]["height"])
+    orbits = sorted(_numbered_orbits(passes), key=lambda item: -item[1]["height"])
     segments, waypoints = [], []
     for i, (number, settings) in enumerate(orbits):
         segment, ring = generate_orbit(
@@ -162,6 +169,7 @@ def ground_beside(surface, building_metric):
                              p.x() + GROUND_WINDOW_M, p.y() + GROUND_WINDOW_M)[0]
         if low is not None:
             grounds.append(low)
+    # The middle value (the lower of two), so that a tree or wall beside the building does not count.
     grounds.sort()
     return grounds[(len(grounds) - 1) // 2] if grounds else None
 
@@ -220,12 +228,10 @@ def apply_orbit_heights(waypoints, passes, raster_layer=None, metric_crs=None, h
 def reaim_raised_orbits(waypoints, passes):
     """Tilt the camera of every orbit raised over obstacles so that it still faces the same spot.
 
-    Returns a list of dicts: number, height (planned), raised_m, gimbal (the new tilt).
+    Returns a list of dicts: number, raised_m, gimbal (the new tilt).
     """
     raised = []
-    for number, settings in enumerate(passes, start=1):
-        if not is_orbit(settings):
-            continue
+    for number, settings in _numbered_orbits(passes):
         ring = [wp for wp in waypoints if wp["pass"] == number]
         rise = next(wp["raised_m"] for wp in ring if "level" in wp)
         if rise <= 0:
@@ -233,54 +239,76 @@ def reaim_raised_orbits(waypoints, passes):
         gimbal = reaimed_gimbal(settings["gimbal"], settings["radius"], rise)
         for wp in ring:
             wp["gimbal"] = gimbal
-        raised.append({"number": number, "height": settings["height"], "raised_m": rise, "gimbal": gimbal})
+        raised.append({"number": number, "raised_m": rise, "gimbal": gimbal})
     return raised
 
 
 def _distance_to_segment(p, a, b):
+    """Shortest distance from p to the straight line between a and b, all (x, y)."""
     dx, dy = b[0] - a[0], b[1] - a[1]
     length2 = dx * dx + dy * dy
     t = 0.0 if length2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2))
     return math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1])
 
 
-def orbit_warnings(waypoints, passes, flights, centre, home, building_reach=None, building_height=None):
-    """Dangers that can be seen without a surface raster, as a list of sentences."""
-    warnings = []
+def _home_warnings(waypoints, passes, orbits, flights, centre, home):
+    """Ways from Home to a flight's first waypoint that lead across the building."""
     centre_xy, home_xy = (centre.x(), centre.y()), (home.x(), home.y())
-    orbits = [(number, p) for number, p in enumerate(passes, start=1) if is_orbit(p)]
-    if not orbits:
-        return warnings
     if math.hypot(home_xy[0] - centre_xy[0], home_xy[1] - centre_xy[1]) < max(p["radius"] for _, p in orbits):
-        warnings.append("Home is inside an orbit, next to or on the building. Set Home outside the circle.")
-    else:
-        for number, flight in enumerate(flights, start=1):
-            start = waypoints[flight["start"]]
-            if "level" not in start:
-                continue
-            point = (start["point"].x(), start["point"].y())
-            if _distance_to_segment(centre_xy, home_xy, point) < passes[start["pass"] - 1]["radius"] - 1.0:
-                warnings.append(
-                    f"Flight {number} starts partway round an orbit, and the way there from Home crosses the circle. "
-                    f"Use a larger battery time or fewer photos so that the orbit fits in one flight."
-                )
+        return ["Home is inside an orbit, next to or on the building. Set Home outside the circle."]
+    warnings = []
+    for number, flight in enumerate(flights, start=1):
+        start = waypoints[flight["start"]]
+        if "level" not in start:  # not on an orbit
+            continue
+        point = (start["point"].x(), start["point"].y())
+        # An orbit starts at the point nearest Home, so only a flight that starts partway round crosses it.
+        if _distance_to_segment(centre_xy, home_xy, point) < passes[start["pass"] - 1]["radius"] - 1.0:
+            warnings.append(
+                f"Flight {number} starts partway round an orbit, and the way there from Home crosses the circle. "
+                f"Use a larger battery time or fewer photos so that the orbit fits in one flight."
+            )
+    return warnings
+
+
+def _repeated_orbit_warnings(waypoints, orbits):
+    """Orbits that end up in nearly the same place, often because obstacles raised them."""
     flown = {wp["pass"]: float(wp["execute_h"]) for wp in waypoints if "level" in wp}
     alike = [
         (a, b) for i, (a, pa) in enumerate(orbits) for b, pb in orbits[i + 1:]
         if a in flown and b in flown
         and abs(flown[a] - flown[b]) < SAME_ORBIT_M and abs(pa["radius"] - pb["radius"]) < SAME_ORBIT_M
     ]
-    if alike:
-        numbers = sorted({n for pair in alike for n in pair})
-        warnings.append(
-            f"Orbits {', '.join(map(str, numbers))} fly at almost the same height, so they repeat the same photos. "
-            f"Remove one, or change its height or radius. If obstacles raised them, a smaller radius may avoid the trees."
-        )
-    if building_reach is not None:
-        for number, p in orbits:
-            above = building_height is not None and p["height"] >= building_height + CLOSE_TO_BUILDING_M
-            gap = p["radius"] - building_reach
-            if gap < CLOSE_TO_BUILDING_M and not above:
-                where = "crosses the building's outline" if gap <= 0 else f"passes {gap:.0f} m from the building"
-                warnings.append(f"Orbit {number} {where}. Use a larger radius.")
+    if not alike:
+        return []
+    numbers = sorted({n for pair in alike for n in pair})
+    return [
+        f"Orbits {', '.join(map(str, numbers))} fly at almost the same height, so they repeat the same photos. "
+        f"Remove one, or change its height or radius. If obstacles raised them, a smaller radius may avoid the trees."
+    ]
+
+
+def _close_orbit_warnings(orbits, building_reach, building_height):
+    """Orbits that cut through the building's outline or pass close to it, unless they fly well above it."""
+    if building_reach is None:
+        return []
+    warnings = []
+    for number, p in orbits:
+        above = building_height is not None and p["height"] >= building_height + CLOSE_TO_BUILDING_M
+        gap = p["radius"] - building_reach
+        if gap < CLOSE_TO_BUILDING_M and not above:
+            where = "crosses the building's outline" if gap <= 0 else f"passes {gap:.0f} m from the building"
+            warnings.append(f"Orbit {number} {where}. Use a larger radius.")
     return warnings
+
+
+def orbit_warnings(waypoints, passes, flights, centre, home, building_reach=None, building_height=None):
+    """Dangers that can be seen without a surface raster, as a list of sentences."""
+    orbits = _numbered_orbits(passes)
+    if not orbits:
+        return []
+    return (
+        _home_warnings(waypoints, passes, orbits, flights, centre, home)
+        + _repeated_orbit_warnings(waypoints, orbits)
+        + _close_orbit_warnings(orbits, building_reach, building_height)
+    )

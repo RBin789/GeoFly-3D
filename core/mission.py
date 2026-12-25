@@ -1,12 +1,9 @@
-"""Mission-level helpers: joining grids, statistics and export data."""
+"""Mission-level helpers: joining grids and export data."""
 
 import math
 
-from .dji_exporter import MAX_WAYPOINTS_PER_KMZ
-from .flight import path_distance_m, path_seconds
+from .flight import SAME_POINT_M
 from .orbits import aim_height
-
-DUPLICATE_TOLERANCE_M = 0.05
 
 
 def merge_waypoints(first, second):
@@ -19,27 +16,10 @@ def merge_waypoints(first, second):
     second = list(second)
     if merged and second:
         p0, p1 = merged[-1]["point"], second[0]["point"]
-        if math.hypot(p1.x() - p0.x(), p1.y() - p0.y()) < DUPLICATE_TOLERANCE_M:
+        if math.hypot(p1.x() - p0.x(), p1.y() - p0.y()) < SAME_POINT_M:
             second = second[1:]
     merged.extend(second)
     return merged
-
-
-def mission_stats(waypoints, speed_ms, hover_s=0):
-    """Return photo count, path length, flight time and number of KMZ files.
-
-    hover_s is the hover time added at every photo waypoint.
-    """
-    photos = sum(1 for w in waypoints if w.get("photo"))
-    distance_m = path_distance_m(waypoints)
-    seconds = path_seconds(waypoints, speed_ms) + photos * max(0, hover_s)
-    return {
-        "waypoints": len(waypoints),
-        "photos": photos,
-        "distance_m": distance_m,
-        "minutes": seconds / 60.0,
-        "kmz_parts": math.ceil(len(waypoints) / float(MAX_WAYPOINTS_PER_KMZ)),
-    }
 
 
 def export_points(waypoints, to_wgs84):

@@ -7,7 +7,7 @@ import pytest
 from qgis.core import QgsCoordinateReferenceSystem, QgsFeature, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer
 
 import geofly_qgis.dock as dock_module
-from test_dock import X0, Y0, add_dsm, dock, load_area, pass_texts, polygon_layer, project, select_camera  # noqa: F401
+from test_dock import X0, Y0, add_dsm, dock, load_area, pass_texts, project, select_camera  # noqa: F401
 
 CENTRE = QgsPointXY(X0 + 100, Y0 + 100)
 HOME = QgsPointXY(X0 + 100, Y0 + 20)

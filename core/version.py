@@ -1,3 +1,5 @@
+"""The plugin's version number."""
+
 import configparser
 import os
 
