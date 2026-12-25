@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Hover text everywhere:** every button, field and text in the panel and in "Plan for 3D" now explains itself when you hover over it.
 - **Orbit heights with a DSM as terrain:** when the raster used for terrain following holds the building's roof, orbits now count from the ground beside the building. Before, the roof was taken for the ground, and the orbits flew too high by the building's height. The panel also warns, and Export asks first, when the terrain raster looks like a DSM. With a bare-ground DTM nothing changes, unless the building stands on a knoll at least 2 m above the ground around it, which looks the same as a roof.
 - **Fix the speed at every waypoint:** optional. DJI Fly makes waypoints whose speed equals the global speed follow it, so changing the global speed in the app changed the planned speed too. With this on, the global speed is written 0.1 m/s away from the planned ones. Off by default; with it off, exports are unchanged. Not available for the Mini 4 Pro. Checked with a Lito X1 mission: DJI Fly shows the planned speed at the waypoints.
 - **Orbit camera tilt:** on the first flight the camera stayed level on orbits, because the point it faces was exported at the drone's own height. That height is now worked out from the orbit's tilt and radius. Confirmed on a Lito X1: 36 photos at -50°, as planned. Missions without orbits are exported exactly as before.

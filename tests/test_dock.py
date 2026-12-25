@@ -465,3 +465,22 @@ def test_same_raster_for_terrain_and_obstacles_is_reported(dock, tmp_path):
     dock.generate()
     assert not dock.shown_messages
     assert "is also chosen as the DSM" in dock.lbl_status.text()
+
+
+def without_hover_text(widget):
+    from qgis.PyQt.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QGroupBox, QLabel, QListWidget
+    kinds = (QAbstractButton, QAbstractSpinBox, QComboBox, QGroupBox, QLabel, QListWidget)
+    found = [w for kind in kinds for w in widget.findChildren(kind)]
+    assert found
+    return [f"{type(w).__name__} {getattr(w, 'text', getattr(w, 'title', str))()!r}" for w in found if not w.toolTip()]
+
+
+def test_everything_in_the_panel_has_hover_text(dock):
+    assert without_hover_text(dock.widget()) == []
+
+
+@pytest.mark.parametrize("no_orbits", ["", "Not available."])
+def test_everything_in_the_plan_dialog_has_hover_text(qgis_app, no_orbits):
+    from geofly_qgis.plan_dialog import PlanDialog
+    dialog = PlanDialog(None, lambda detail, height: "", lambda target: None, no_orbits=no_orbits)
+    assert without_hover_text(dialog) == []

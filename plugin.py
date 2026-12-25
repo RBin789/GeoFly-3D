@@ -15,6 +15,9 @@ class GeoFlyPlugin:
     def initGui(self):
         icon = QIcon(os.path.join(os.path.dirname(__file__), "icons", "geofly.svg"))
         self.action = QAction(icon, "GeoFly QGIS", self.iface.mainWindow())
+        help_text = "Show or hide the GeoFly panel, which plans drone photo flights for DJI Fly"
+        self.action.setToolTip(help_text)
+        self.action.setStatusTip(help_text)  # menus show this in the status bar
         self.action.setCheckable(True)
         self.action.triggered.connect(self.toggle_dock)
         self.iface.addToolBarIcon(self.action)
