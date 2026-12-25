@@ -39,8 +39,6 @@ def test_spacing_lito_x1_12mp_hand_worked():
     assert calc["footprint_along_m"] == pytest.approx(107.143, abs=1e-3)
     assert calc["line_spacing_m"] == pytest.approx(35.714, abs=1e-3)
     assert calc["photo_spacing_m"] == pytest.approx(26.786, abs=1e-3)
-    assert calc["gsd_x_cm_px"] == pytest.approx(3.5431, abs=1e-4)
-    assert calc["gsd_y_cm_px"] == pytest.approx(3.5431, abs=1e-4)
     assert calc["gsd_cm_px"] == pytest.approx(3.5431, abs=1e-4)
 
 

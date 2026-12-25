@@ -6,7 +6,7 @@ from qgis.core import QgsGeometry, QgsPointXY
 from geofly_qgis.core.cameras import CAMERA_PROFILES, spacing_for_camera
 from geofly_qgis.core.dji_exporter import DJI_FLY_PROFILES, export_kmz
 from geofly_qgis.core.flight import generate_grid
-from geofly_qgis.core.flight_time import FLIGHT_TIME_DEFAULTS as D, line_ranges, plan_flights, route_seconds
+from geofly_qgis.core.flight_time import CLIMB_MS, DESCENT_MS, line_ranges, plan_flights, route_seconds
 from geofly_qgis.core.mission import merge_waypoints
 from geofly_qgis.core.passes import pass_label, plan_passes
 from test_dji_exporter import read_kmz, sample_waypoints, waylines_text
@@ -83,8 +83,8 @@ def test_height_change_between_passes_takes_time():
     def wp(x, h):
         return {"point": QgsPointXY(x, 0), "execute_h": h}
     assert route_seconds([wp(0, 20), wp(10, 20)], 5.0) == pytest.approx(2.0)
-    assert route_seconds([wp(0, 20), wp(10, 50)], 5.0) == pytest.approx(30 / D["climb_ms"])
-    assert route_seconds([wp(0, 50), wp(10, 20)], 5.0) == pytest.approx(30 / D["descent_ms"])
+    assert route_seconds([wp(0, 20), wp(10, 50)], 5.0) == pytest.approx(30 / CLIMB_MS)
+    assert route_seconds([wp(0, 50), wp(10, 20)], 5.0) == pytest.approx(30 / DESCENT_MS)
     assert route_seconds([wp(0, 20), wp(100, 26)], 5.0) == pytest.approx(20.0)  # gentle: no extra
 
 

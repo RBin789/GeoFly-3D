@@ -4,7 +4,12 @@ from qgis.core import QgsGeometry, QgsPointXY
 from geofly_qgis.core.cameras import BATTERY_MINUTES, DRONE_MODES
 from geofly_qgis.core.flight import generate_grid
 from geofly_qgis.core.flight_time import (
-    FLIGHT_TIME_DEFAULTS as D,
+    CLIMB_MS,
+    DESCENT_MS,
+    LANDING_S,
+    RETURN_MS,
+    TAKEOFF_S,
+    TURN_S,
     count_turns,
     flight_seconds,
     line_ranges,
@@ -45,26 +50,20 @@ def test_count_turns():
 def test_route_seconds():
     wps = [wp(0, 0), wp(0, 10, photo=True), wp(10, 10, photo=True), wp(10, 0)]
     # 30 m at 2 m/s + 2 turns × 1 s
-    assert route_seconds(wps, 2.0) == pytest.approx(15 + 2 * D["turn_s"])
-    assert route_seconds(wps, 2.0, hover_s=3) == pytest.approx(15 + 2 * D["turn_s"] + 2 * 3)
+    assert route_seconds(wps, 2.0) == pytest.approx(15 + 2 * TURN_S)
+    assert route_seconds(wps, 2.0, hover_s=3) == pytest.approx(15 + 2 * TURN_S + 2 * 3)
 
 
 def test_flight_seconds_adds_takeoff_transit_and_return():
     wps = [wp(30, 0, h=20), wp(30, 40, h=20)]
     home = (0.0, 0.0)
     expected = (
-        D["takeoff_s"] + 20 / D["climb_ms"] + 30 / 2.0   # take off, climb, fly to start
+        TAKEOFF_S + 20 / CLIMB_MS + 30 / 2.0   # take off, climb, fly to start
         + 40 / 2.0                                         # route
-        + 50 / D["return_ms"] + 20 / D["descent_ms"] + D["landing_s"]
+        + 50 / RETURN_MS + 20 / DESCENT_MS + LANDING_S
     )
     assert flight_seconds(wps, home, 2.0) == pytest.approx(expected)
     assert flight_seconds([], home, 2.0) == 0.0
-
-
-def test_flight_seconds_params_override():
-    wps = [wp(0, 0, h=0), wp(0, 10, h=0)]
-    quick = dict(takeoff_s=0, landing_s=0, turn_s=0)
-    assert flight_seconds(wps, (0.0, 0.0), 1.0, params=quick) == pytest.approx(10 + 10 / D["return_ms"])
 
 
 def test_line_ranges():

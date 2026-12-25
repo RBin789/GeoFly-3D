@@ -220,7 +220,7 @@ def apply_orbit_heights(waypoints, passes, raster_layer=None, metric_crs=None, h
 def reaim_raised_orbits(waypoints, passes):
     """Tilt the camera of every orbit raised over obstacles so that it still faces the same spot.
 
-    Returns a list of dicts: number, height (planned), raised_m, gimbal (the new tilt).
+    Returns a list of dicts: number, raised_m, gimbal (the new tilt).
     """
     raised = []
     for number, settings in enumerate(passes, start=1):
@@ -233,7 +233,7 @@ def reaim_raised_orbits(waypoints, passes):
         gimbal = reaimed_gimbal(settings["gimbal"], settings["radius"], rise)
         for wp in ring:
             wp["gimbal"] = gimbal
-        raised.append({"number": number, "height": settings["height"], "raised_m": rise, "gimbal": gimbal})
+        raised.append({"number": number, "raised_m": rise, "gimbal": gimbal})
     return raised
 
 

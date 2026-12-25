@@ -199,7 +199,6 @@ def apply_clearance(waypoints, surface, home_xy, clearance_m):
     pieces = [piece for leg in legs for piece in leg]
     known = [c for c in final if c is not None]
     return {
-        "home_height": home_height,
         "home_step": home_step,
         "home_suspect": home_step > HOME_STEP_WARNING_M,
         "planned_clearance": min(planned) if planned else None,

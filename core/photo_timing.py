@@ -8,9 +8,9 @@ camera's minimum interval, photos fire late and land in the wrong places.
 
 import math
 
+from .dji_exporter import MAX_HOVER_S
 from .flight import path_seconds
 
-MAX_HOVER_S = 30  # DJI Fly allows 0-30 s per waypoint
 MIN_SPEED_MS = 0.5
 SPEED_STEP_MS = 0.1
 

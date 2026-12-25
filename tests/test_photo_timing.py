@@ -2,8 +2,8 @@ import pytest
 from qgis.core import QgsPointXY
 
 from geofly_qgis.core.cameras import CAMERA_PROFILES, image_size_px, spacing_for_camera
+from geofly_qgis.core.dji_exporter import MAX_HOVER_S
 from geofly_qgis.core.photo_timing import (
-    MAX_HOVER_S,
     check_mission,
     check_spacing,
     mission_photo_intervals,
@@ -36,7 +36,6 @@ def test_16_9_shortens_along_track_footprint_only():
     assert wide["footprint_along_m"] == pytest.approx(full["footprint_along_m"] * 0.75)  # 9/16 vs 3/4
     assert wide["photo_spacing_m"] == pytest.approx(full["photo_spacing_m"] * 0.75)
     assert wide["gsd_cm_px"] == pytest.approx(full["gsd_cm_px"])  # cropping keeps pixel size
-    assert (wide["image_w_px"], wide["image_h_px"]) == (4032, 2268)
 
 
 def test_unknown_aspect():

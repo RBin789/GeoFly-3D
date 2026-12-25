@@ -35,6 +35,7 @@ from qgis.gui import QgsMapToolEmitPoint
 
 from .core.flight import (
     metric_crs_for_geometry,
+    path_distance_m,
     transform_geometry,
     transform_point,
 )
@@ -66,10 +67,10 @@ from .core.clearance import (
     check_flight_starts,
     return_height,
 )
-from .core.dji_exporter import ORBITS_UNSUPPORTED, export_kmz, supports_orbits, supports_own_speeds
+from .core.dji_exporter import MAX_HOVER_S, ORBITS_UNSUPPORTED, export_kmz, supports_orbits, supports_own_speeds
 from .core.layers import build_mission_layers
 from .core.flight_time import DEFAULT_RESERVE_PCT, plan_flights, usable_seconds
-from .core.mission import export_points, mission_stats
+from .core.mission import export_points
 from .core.orbits import (
     DEFAULT_RADIUS_M,
     ORBIT_KEYS,
@@ -88,7 +89,7 @@ from .core.orbits import (
     set_orbit_speeds,
 )
 from .core.passes import PASS_KEYS, pass_label, pass_spacing, plan_passes
-from .core.photo_timing import MAX_HOVER_S, MIN_SPEED_MS, check_mission, check_spacing
+from .core.photo_timing import MIN_SPEED_MS, check_mission, check_spacing
 from .core.version import plugin_version
 from .plan_dialog import PlanDialog
 
@@ -1108,9 +1109,8 @@ class GeoFlyDock(QDockWidget):
             self.waypoints = waypoints
             self.mission_passes = passes
             self._create_layers(home_ground)
-            stats = mission_stats(waypoints, self.speed.value(), self.hover.value())
-            photos = stats["photos"]
-            dist = stats["distance_m"]
+            photos = sum(1 for wp in waypoints if wp.get("photo"))
+            dist = path_distance_m(waypoints)
             flights = self._plan_flights()
             grids = [p for p in passes if not is_orbit(p)]
             gsd = " / ".join(f'{pass_spacing(p, profile, self._aspect())["gsd_cm_px"]:.2f}' for p in grids)
