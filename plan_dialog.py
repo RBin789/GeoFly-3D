@@ -33,6 +33,7 @@ class PlanDialog(QDialog):
         for key, text in TARGETS:
             if key == AREA or not no_orbits:
                 self.target.addItem(text, key)
+        self.target.setToolTip("What the 3D model should show. Choosing a building adds orbits around it.")
         self.detail = QDoubleSpinBox(); self.detail.setDecimals(1); self.detail.setSingleStep(0.1); self.detail.setRange(0.3, 10); self.detail.setSuffix(" cm/px")
         self.detail.setToolTip("Size on the ground of one photo pixel, looking straight down. Smaller is sharper, but flies lower and longer.")
         self.lbl_height = QLabel("Building height:")
@@ -41,16 +42,24 @@ class PlanDialog(QDialog):
         self.lbl_info = QLabel("")
         self.lbl_info.setWordWrap(True)
         self.lbl_info.setMinimumWidth(320)
+        self.lbl_info.setToolTip("The altitude that gives this detail, and where the building's height comes from.")
         form.addRow("Model:", self.target)
         form.addRow("Detail:", self.detail)
+        self.lbl_height.setToolTip(self.height.toolTip())
+        for field in (self.target, self.detail):
+            form.labelForField(field).setToolTip(field.toolTip())
         form.addRow(self.lbl_height, self.height)
         form.addRow(self.lbl_info)
         if no_orbits:
             note = QLabel(no_orbits)
             note.setWordWrap(True)
+            note.setToolTip("Why only the whole area can be chosen with this drone.")
             form.addRow(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Plan")
+        plan = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        plan.setText("Plan")
+        plan.setToolTip("Replace the passes in the list with ones worked out for this model.")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setToolTip("Close without changing anything.")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)

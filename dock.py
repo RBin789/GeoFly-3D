@@ -132,17 +132,28 @@ class GeoFlyDock(QDockWidget):
         prefix = f"v{version} — " if version else ""
         intro = QLabel(f"{prefix}selected polygon → grid → terrain → DJI KMZ")
         intro.setWordWrap(True)
+        intro.setToolTip(
+            "The order of work: choose the area, plan the passes, check the terrain, then export the files for DJI Fly."
+        )
         lay.addWidget(intro)
 
         area_box = QGroupBox("1. Area and Home")
+        area_box.setToolTip("Where to fly, and where the drone takes off.")
         area_lay = QGridLayout(area_box)
         self.lbl_area = QLabel("No polygon loaded")
         self.lbl_area.setWordWrap(True)
+        self.lbl_area.setToolTip("The polygon to photograph, and the coordinate system used to measure it in metres.")
         self.btn_area = QPushButton("Use selected polygon")
+        self.btn_area.setToolTip("Photograph the area of the one polygon selected in the active layer.")
         self.btn_home = QPushButton("Set Home on map")
+        self.btn_home.setToolTip(
+            "Click the real take-off point on the map. All heights in the exported mission count from it."
+        )
         self.btn_home_centroid = QPushButton("Home = centroid")
+        self.btn_home_centroid.setToolTip("Put Home in the middle of the polygon. Only right if you will take off there.")
         self.lbl_home = QLabel("Home: not set")
         self.lbl_home.setWordWrap(True)
+        self.lbl_home.setToolTip("Take-off point, in the coordinates of the QGIS project.")
         area_lay.addWidget(self.btn_area, 0, 0)
         area_lay.addWidget(self.lbl_area, 0, 1)
         area_lay.addWidget(self.btn_home, 1, 0)
@@ -151,25 +162,38 @@ class GeoFlyDock(QDockWidget):
         lay.addWidget(area_box)
 
         param_box = QGroupBox("2. Drone and camera")
+        param_box.setToolTip("The drone, its camera and the settings shared by all passes.")
         grid = QGridLayout(param_box)
         self.drone = QComboBox()
         for drone_name in DRONE_MODES.keys():
             self.drone.addItem(drone_name, drone_name)
+        self.drone.setToolTip("The drone you will fly. It sets the cameras to choose from, the battery time and the export format.")
         self.camera_mode = QComboBox()
+        self.camera_mode.setToolTip(
+            "Camera and photo resolution: must match DJI Fly. It sets the photo spacing and the shortest time between photos."
+        )
         self.lbl_camera_info = QLabel("")
         self.lbl_camera_info.setWordWrap(True)
+        self.lbl_camera_info.setToolTip("About the chosen camera, and the size of its photos in pixels.")
         self.aspect = QComboBox()
         for aspect in ASPECT_RATIOS:
             self.aspect.addItem(aspect, aspect)
         self.aspect.setCurrentIndex(self.aspect.findData(DEFAULT_ASPECT))
         self.aspect.setToolTip("Photo format: must match the one set in DJI Fly. 4:3 covers more ground per photo.")
         self.altitude = QDoubleSpinBox(); self.altitude.setRange(10, 500); self.altitude.setValue(110); self.altitude.setSuffix(" m")
-        self.altitude.setToolTip("Altitude above ground (AGL).")
+        self.altitude.setToolTip("Height above Home, or above the ground (AGL) when terrain following is on.")
         self.front = QSpinBox(); self.front.setRange(0, 95); self.front.setValue(75); self.front.setSuffix(" %")
+        self.front.setToolTip(
+            "How much each photo overlaps the next one along a flight line. More overlap means more photos."
+        )
         self.side = QSpinBox(); self.side.setRange(0, 95); self.side.setValue(75); self.side.setSuffix(" %")
+        self.side.setToolTip(
+            "How much the photos of neighbouring flight lines overlap. More overlap means more lines and a longer flight."
+        )
         self.angle = QDoubleSpinBox(); self.angle.setRange(0, 359.9); self.angle.setValue(0); self.angle.setSuffix("°")
         self.angle.setToolTip("Direction of the flight lines, clockwise from north (N = 0°).")
         self.speed = QDoubleSpinBox(); self.speed.setDecimals(1); self.speed.setRange(MIN_SPEED_MS, 15); self.speed.setValue(6); self.speed.setSuffix(" m/s")
+        self.speed.setToolTip("Flight speed. Orbits fly slower than this when the camera needs more time between photos.")
         self.hover = QSpinBox(); self.hover.setRange(0, MAX_HOVER_S); self.hover.setValue(0); self.hover.setSuffix(" s")
         self.hover.setSpecialValueText("Off")
         self.hover.setToolTip("Hover this long at every photo waypoint, so the camera is ready for the next photo. Off = fly through.")
@@ -181,28 +205,32 @@ class GeoFlyDock(QDockWidget):
         self.gimbal = QSpinBox(); self.gimbal.setRange(-90, 60); self.gimbal.setValue(-90); self.gimbal.setSuffix("°")
         self.gimbal.setToolTip("Camera tilt: -90° looks straight down, -45° looks ahead and down. Photo spacing allows for it.")
         self.cross = QCheckBox("Cross-grid flight (+90°)")
+        self.cross.setToolTip(
+            "Fly this pass a second time with its lines at 90° to the first, for better 3D detail. Takes about twice as long."
+        )
         self.margin = QCheckBox("Fly past the edges (all passes)")
         self.margin.setToolTip(
             "Extend the flight outside the polygon so its edges are photographed about as well as the middle. "
             "With a tilted camera, lines also start further back, because the photos land ahead of the drone."
         )
 
-        def label(text):
+        def label(text, field):
             lbl = QLabel(text)
+            lbl.setToolTip(field.toolTip())
             lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             return lbl
 
         # Two label/field pairs per row keep the panel short.
-        grid.addWidget(label("Drone:"), 0, 0)
+        grid.addWidget(label("Drone:", self.drone), 0, 0)
         grid.addWidget(self.drone, 0, 1, 1, 3)
-        grid.addWidget(label("Camera:"), 1, 0)
+        grid.addWidget(label("Camera:", self.camera_mode), 1, 0)
         grid.addWidget(self.camera_mode, 1, 1)
-        grid.addWidget(label("Format:"), 1, 2)
+        grid.addWidget(label("Format:", self.aspect), 1, 2)
         grid.addWidget(self.aspect, 1, 3)
         grid.addWidget(self.lbl_camera_info, 2, 0, 1, 4)
-        grid.addWidget(label("Speed:"), 3, 0)
+        grid.addWidget(label("Speed:", self.speed), 3, 0)
         grid.addWidget(self.speed, 3, 1)
-        grid.addWidget(label("Hover:"), 3, 2)
+        grid.addWidget(label("Hover:", self.hover), 3, 2)
         grid.addWidget(self.hover, 3, 3)
         grid.addWidget(self.own_speeds, 4, 1, 1, 3)
         grid.setColumnStretch(1, 1)
@@ -211,6 +239,7 @@ class GeoFlyDock(QDockWidget):
 
         # The fields below the list always show, and change, the selected pass.
         pass_box = QGroupBox("3. Passes")
+        pass_box.setToolTip("The grids and orbits that make up the mission.")
         pass_grid = QGridLayout(pass_box)
         self.pass_list = QListWidget()
         self.pass_list.setToolTip(
@@ -228,6 +257,7 @@ class GeoFlyDock(QDockWidget):
         self.btn_add_orbit = QPushButton("Add orbits")
         self.btn_add_orbit.setToolTip("Circle a building with the camera facing its centre, to photograph its walls.")
         self.btn_remove_pass = QPushButton("Remove")
+        self.btn_remove_pass.setToolTip("Remove the selected pass. A mission needs at least one.")
         pass_grid.addWidget(self.btn_plan, 0, 0, 1, 6)
         pass_grid.addWidget(self.pass_list, 1, 0, 1, 6)
         pass_grid.addWidget(self.btn_add_pass, 2, 0, 1, 2)
@@ -244,15 +274,15 @@ class GeoFlyDock(QDockWidget):
             return widget, fields
 
         self.grid_fields, fields = field_grid()
-        fields.addWidget(label("Altitude:"), 0, 0)
+        fields.addWidget(label("Altitude:", self.altitude), 0, 0)
         fields.addWidget(self.altitude, 0, 1)
-        fields.addWidget(label("Gimbal:"), 0, 2)
+        fields.addWidget(label("Gimbal:", self.gimbal), 0, 2)
         fields.addWidget(self.gimbal, 0, 3)
-        fields.addWidget(label("Front overlap:"), 1, 0)
+        fields.addWidget(label("Front overlap:", self.front), 1, 0)
         fields.addWidget(self.front, 1, 1)
-        fields.addWidget(label("Side overlap:"), 1, 2)
+        fields.addWidget(label("Side overlap:", self.side), 1, 2)
         fields.addWidget(self.side, 1, 3)
-        fields.addWidget(label("Direction:"), 2, 0)
+        fields.addWidget(label("Direction:", self.angle), 2, 0)
         fields.addWidget(self.angle, 2, 1)
         fields.addWidget(self.cross, 2, 2, 1, 2)
         fields.addWidget(self.margin, 3, 0, 1, 4)
@@ -270,6 +300,7 @@ class GeoFlyDock(QDockWidget):
         self.orbit_step.setToolTip("Angle between photos: 10° gives 36 photos per orbit. Smaller means more overlap.")
         self.lbl_building = QLabel("")
         self.lbl_building.setWordWrap(True)
+        self.lbl_building.setToolTip("The building that all orbits circle.")
         self.btn_building = QPushButton("Click building")
         self.btn_building.setToolTip("Click the building's centre on the map. All orbits circle the same building.")
         self.btn_outline = QPushButton("Use selected outline")
@@ -281,27 +312,33 @@ class GeoFlyDock(QDockWidget):
         fields.addWidget(self.lbl_building, 0, 0, 1, 4)
         fields.addWidget(self.btn_building, 1, 0, 1, 2)
         fields.addWidget(self.btn_outline, 1, 2, 1, 2)
-        fields.addWidget(label("Height:"), 2, 0)
+        fields.addWidget(label("Height:", self.orbit_height), 2, 0)
         fields.addWidget(self.orbit_height, 2, 1)
-        fields.addWidget(label("Gimbal:"), 2, 2)
+        fields.addWidget(label("Gimbal:", self.orbit_gimbal), 2, 2)
         fields.addWidget(self.orbit_gimbal, 2, 3)
-        fields.addWidget(label("Radius:"), 3, 0)
+        fields.addWidget(label("Radius:", self.orbit_radius), 3, 0)
         fields.addWidget(self.orbit_radius, 3, 1)
-        fields.addWidget(label("Photo every:"), 3, 2)
+        fields.addWidget(label("Photo every:", self.orbit_step), 3, 2)
         fields.addWidget(self.orbit_step, 3, 3)
         self.orbit_fields.hide()
         pass_grid.addWidget(self.orbit_fields, 4, 0, 1, 6)
         lay.addWidget(pass_box)
 
         terrain_box = QGroupBox("4. Terrain and obstacles")
+        terrain_box.setToolTip("Optional: use height rasters to follow the ground and to stay clear of roofs and trees.")
         terrain_lay = QGridLayout(terrain_box)
         self.terrain = QCheckBox("Keep constant AGL using raster")
+        self.terrain.setToolTip(
+            "Follow the ground in the raster below, so the drone keeps the same height above it (AGL) on slopes."
+        )
         self.dem = QComboBox()
         self.dem.setToolTip("Bare-ground raster (DTM) used for terrain following. A DSM would count roofs and trees as ground.")
         self.btn_refresh = QPushButton("Refresh")
         self.btn_refresh.setToolTip("Refresh the list of raster layers.")
         terrain_lay.addWidget(self.terrain, 0, 0, 1, 3)
-        terrain_lay.addWidget(QLabel("DEM/DTM:"), 1, 0)
+        lbl_dem = QLabel("DEM/DTM:")
+        lbl_dem.setToolTip(self.dem.toolTip())
+        terrain_lay.addWidget(lbl_dem, 1, 0)
         terrain_lay.addWidget(self.dem, 1, 1)
         terrain_lay.addWidget(self.btn_refresh, 1, 2)
         self.obstacles = QCheckBox("Clear obstacles by:")
@@ -310,16 +347,20 @@ class GeoFlyDock(QDockWidget):
             f"checked along the whole path and {SIDE_MARGIN_M:.0f} m to each side."
         )
         self.clearance = QDoubleSpinBox(); self.clearance.setDecimals(1); self.clearance.setRange(3, 100); self.clearance.setValue(DEFAULT_CLEARANCE_M); self.clearance.setSuffix(" m")
+        self.clearance.setToolTip("Smallest distance to keep above roofs, trees and anything else in the DSM.")
         self.dsm = QComboBox()
         self.dsm.setToolTip("Surface raster (DSM) that includes roofs and trees. It must also cover Home.")
         terrain_lay.addWidget(self.obstacles, 2, 0, 1, 2)
         terrain_lay.addWidget(self.clearance, 2, 2)
-        terrain_lay.addWidget(QLabel("DSM:"), 3, 0)
+        lbl_dsm = QLabel("DSM:")
+        lbl_dsm.setToolTip(self.dsm.toolTip())
+        terrain_lay.addWidget(lbl_dsm, 3, 0)
         terrain_lay.addWidget(self.dsm, 3, 1, 1, 2)
         terrain_lay.setColumnStretch(1, 1)
         lay.addWidget(terrain_box)
 
         battery_box = QGroupBox("5. Battery")
+        battery_box.setToolTip("Used to split long missions into flights, with one file for each.")
         battery_lay = QGridLayout(battery_box)
         self.battery = QSpinBox(); self.battery.setRange(5, 60); self.battery.setSuffix(" min")
         self.battery.setToolTip("Flight time of one full battery. Missions are split into flights that fit.")
@@ -327,9 +368,10 @@ class GeoFlyDock(QDockWidget):
         self.reserve.setToolTip("Battery kept back for safety: wind, a go-around or a slow landing.")
         self.lbl_usable = QLabel("")
         self.lbl_usable.setWordWrap(True)
-        battery_lay.addWidget(label("Per battery:"), 0, 0)
+        self.lbl_usable.setToolTip("Longest flight planned on one battery, after the reserve is taken off.")
+        battery_lay.addWidget(label("Per battery:", self.battery), 0, 0)
         battery_lay.addWidget(self.battery, 0, 1)
-        battery_lay.addWidget(label("Reserve:"), 0, 2)
+        battery_lay.addWidget(label("Reserve:", self.reserve), 0, 2)
         battery_lay.addWidget(self.reserve, 0, 3)
         battery_lay.addWidget(self.lbl_usable, 1, 0, 1, 4)
         battery_lay.setColumnStretch(1, 1)
@@ -338,28 +380,46 @@ class GeoFlyDock(QDockWidget):
 
         self.lbl_spacing = QLabel("")
         self.lbl_spacing.setWordWrap(True)
+        self.lbl_spacing.setToolTip(
+            "For the selected pass: the ground covered by a photo, the distances between lines and photos, "
+            "and the detail (GSD). For an orbit: its photos, speed and time."
+        )
         lay.addWidget(self.lbl_spacing)
 
         self.lbl_timing = QLabel("")
         self.lbl_timing.setWordWrap(True)
+        self.lbl_timing.setToolTip(
+            "Whether the camera has enough time between photos, in the pass where they follow each other fastest."
+        )
         lay.addWidget(self.lbl_timing)
         fixes = QHBoxLayout()
         self.btn_fix_speed = QPushButton("")
+        self.btn_fix_speed.setToolTip("Set the speed to the fastest one that gives the camera enough time between photos.")
         self.btn_fix_hover = QPushButton("")
+        self.btn_fix_hover.setToolTip(
+            "Keep the speed, but wait at every photo so the camera is ready. Makes the flight longer."
+        )
         fixes.addWidget(self.btn_fix_speed)
         fixes.addWidget(self.btn_fix_hover)
         lay.addLayout(fixes)
 
         buttons = QHBoxLayout()
         self.btn_generate = QPushButton("Generate mission")
+        self.btn_generate.setToolTip(
+            "Work out the route from these settings and draw it on the map. Replaces the mission drawn before."
+        )
         self.btn_export = QPushButton("Export DJI KMZ")
         self.btn_export.setEnabled(False)
+        self.btn_export.setToolTip(
+            "Save the generated mission as KMZ files for DJI Fly, one per flight. Generate the mission first."
+        )
         buttons.addWidget(self.btn_generate)
         buttons.addWidget(self.btn_export)
         lay.addLayout(buttons)
 
         self.lbl_status = QLabel("Ready.")
         self.lbl_status.setWordWrap(True)
+        self.lbl_status.setToolTip("What to do next, or a summary of the generated mission with its warnings (⚠).")
         lay.addWidget(self.lbl_status)
         lay.addStretch(1)
         # Scroll when the dock is shorter than the panel, so nothing is ever out of reach.
