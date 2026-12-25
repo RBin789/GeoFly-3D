@@ -1,3 +1,8 @@
+"""The GeoFly panel: reads the settings, plans the mission and exports it.
+
+The calculations live in core/, where they can be tested without the panel.
+"""
+
 import math
 
 from qgis.PyQt.QtCore import Qt
@@ -172,26 +177,32 @@ class GeoFlyDock(QDockWidget):
         super().__init__("GeoFly QGIS", parent)
         self.iface = iface
         self.canvas = iface.mapCanvas()
+        # The area, as selected and in the metric CRS everything is planned in
         self.source_geom = None
         self.source_crs = None
         self.metric_crs = None
         self.polygon_metric = None
+        # Home, in the project's CRS and in the metric one
         self.home_project = None
         self.home_metric = None
-        self.waypoints = []
-        self.segments = []
-        self._map_tool = None
-        self._previous_map_tool = None
-        self.generated_layers = []
-        self._suggested_speed = None
-        self._suggested_hover = None
-        self.obstacle_report = None
-        self.terrain_warnings = []
+        # What to fly: the passes in the list, and the building the orbits circle
         self.passes = []
-        self.mission_passes = []
         self.building = None         # (point or outline geometry, its CRS)
         self.building_height = None
+        # The generated mission. mission_passes are the settings it was made with.
+        self.waypoints = []
+        self.segments = []
+        self.mission_passes = []
+        self.obstacle_report = None
+        self.terrain_warnings = []
         self.raised_orbits = []
+        self.generated_layers = []
+        # Clicking a point on the map
+        self._map_tool = None
+        self._previous_map_tool = None
+        # Speeds and hover offered or set by the panel
+        self._suggested_speed = None
+        self._suggested_hover = None
         self._planned_speed = None   # (speed set by Plan for 3D, speed before it)
         self._build_ui()
         self.refresh_rasters()
@@ -554,6 +565,7 @@ class GeoFlyDock(QDockWidget):
             field.valueChanged.connect(self._update_usable_label)
 
     def refresh_rasters(self):
+        """List the project's raster layers, keeping the ones already chosen."""
         for combo in (self.dem, self.dsm):
             current = combo.currentData() if combo.count() else None
             combo.clear()
@@ -567,6 +579,7 @@ class GeoFlyDock(QDockWidget):
                     combo.setCurrentIndex(idx)
 
     def _refresh_camera_modes(self):
+        """List the chosen drone's cameras, keeping the selected one if it has it, and set its battery time."""
         drone_name = self.drone.currentData() or self.drone.currentText()
         if drone_name in BATTERY_MINUTES:
             self.battery.setValue(BATTERY_MINUTES[drone_name])
@@ -586,7 +599,7 @@ class GeoFlyDock(QDockWidget):
     def _camera_profile(self):
         key = self.camera_mode.currentData()
         if not key or key not in CAMERA_PROFILES:
-            # Safe fallback used only while UI is being populated.
+            # Only while the panel is being built and no camera is listed yet.
             key = "mini4pro_12"
         return CAMERA_PROFILES[key]
 
@@ -749,8 +762,7 @@ class GeoFlyDock(QDockWidget):
 
     def _measured_height(self, target):
         """Height of the building read from the chosen DSM, or None."""
-        layer_id = self.dsm.currentData()
-        layer = QgsProject.instance().mapLayer(layer_id) if layer_id else None
+        layer = self._chosen_raster(self.dsm)
         geom, crs = (self.source_geom, self.source_crs) if target == BUILDING else (self.building or (None, None))
         if layer is None or geom is None:
             return None
@@ -779,6 +791,7 @@ class GeoFlyDock(QDockWidget):
         return transform_geometry(geom, crs, self.metric_crs)
 
     def _set_building(self, geom, crs):
+        """Choose the building to orbit: its outline or a point."""
         self.building = (QgsGeometry(geom), crs)
         self._use_true_metres()
         self._forget_mission()
@@ -848,6 +861,7 @@ class GeoFlyDock(QDockWidget):
         return pass_spacing(self._pass_from_controls(), profile, self._aspect())
 
     def _tilt_text(self, calc):
+        """What a tilted camera and the edge margin mean for the selected grid."""
         text = ""
         if self.gimbal.value() > SHALLOWEST_GROUND_DEG:
             text += (
@@ -900,6 +914,7 @@ class GeoFlyDock(QDockWidget):
         return text
 
     def update_spacing_label(self):
+        """Refresh the figures that follow from the settings: camera, spacing and photo timing."""
         profile = self._camera_profile()
         width, height = image_size_px(profile, self._aspect())
         self.lbl_camera_info.setText(f'{profile["note"]} | {width}×{height} px ({self._aspect()})')
@@ -921,6 +936,7 @@ class GeoFlyDock(QDockWidget):
         self._show_timing(profile, tightest, where)
 
     def _show_timing(self, profile, timing, where=""):
+        """Say whether the camera keeps up, and offer the fixes that would help when it does not."""
         self._suggested_speed = timing["suggested_speed_ms"]
         self._suggested_hover = timing["suggested_hover_s"]
         if timing["ok"]:
@@ -1061,8 +1077,10 @@ class GeoFlyDock(QDockWidget):
         else:
             self.lbl_home.setText(f"Home: X={self.home_project.x():.3f}, Y={self.home_project.y():.3f} ({QgsProject.instance().crs().authid()})")
 
-    def _selected_dem(self):
-        layer_id = self.dem.currentData()
+    @staticmethod
+    def _chosen_raster(combo):
+        """The raster layer picked in a list, or None."""
+        layer_id = combo.currentData()
         return QgsProject.instance().mapLayer(layer_id) if layer_id else None
 
     def _check_terrain_raster(self, dem, orbits):
@@ -1091,8 +1109,7 @@ class GeoFlyDock(QDockWidget):
         """Raise the route over obstacles. Returns the check's results, or None when it is off."""
         if not self.obstacles.isChecked():
             return None
-        layer_id = self.dsm.currentData()
-        layer = QgsProject.instance().mapLayer(layer_id) if layer_id else None
+        layer = self._chosen_raster(self.dsm)
         if layer is None:
             raise ValueError("Select a DSM raster for the obstacle check.")
         surface = SurfaceRaster(layer, self.metric_crs)
@@ -1146,72 +1163,93 @@ class GeoFlyDock(QDockWidget):
         return text + "".join(f"\n⚠ {w}" for w in self._obstacle_warnings())
 
     def generate(self):
+        """Plan the mission from the settings, draw it and describe it."""
         try:
-            orbits = self._has_orbits()
-            if self.polygon_metric is None and not all(is_orbit(p) for p in self.passes):
-                raise ValueError("Select and load a polygon first.")
-            if orbits:
-                if self.building is None:
-                    raise ValueError("Choose the building to orbit: select an orbit, then click the building or use its outline.")
-                if not supports_orbits(self._camera_profile()["dji_profile"]):
-                    raise ValueError(ORBITS_UNSUPPORTED)
-                self._use_true_metres()
-            if self.home_metric is None:
-                raise ValueError("Set the Home point.")
-
-            profile = self._camera_profile()
+            self._check_ready_to_generate()
             passes = [dict(p) for p in self.passes]
             segments, waypoints = plan_passes(
-                self.polygon_metric, passes, profile, self._aspect(), self.margin.isChecked(),
+                self.polygon_metric, passes, self._camera_profile(), self._aspect(), self.margin.isChecked(),
                 building=self._building_metric()[0], home=self.home_metric,
             )
-
-            dem = self._selected_dem() if self.terrain.isChecked() else None
+            dem = self._chosen_raster(self.dem) if self.terrain.isChecked() else None
             if self.terrain.isChecked() and dem is None:
                 raise ValueError("Select a DEM/DTM raster for terrain following.")
-            home_ground = None
-            for number, settings in enumerate(passes, start=1):
-                if is_orbit(settings):
-                    continue
-                in_pass = [wp for wp in waypoints if wp["pass"] == number]
-                if dem is not None:
-                    home_ground = apply_terrain(in_pass, dem, self.metric_crs, self.home_metric, settings["altitude"])
-                else:
-                    apply_constant_height(in_pass, settings["altitude"])
+            home_ground = self._set_heights(waypoints, passes, dem)
+            orbits = any(is_orbit(p) for p in passes)
             if orbits:
-                orbit_ground = apply_orbit_heights(
-                    waypoints, passes, dem, self.metric_crs, self.home_metric, self._building_geometry(),
-                    obstacles_checked=self.obstacles.isChecked(),
-                )
-                home_ground = orbit_ground if home_ground is None else home_ground
                 self._set_orbit_speeds(waypoints, passes)
             terrain_warnings = self._check_terrain_raster(dem, orbits)
             obstacle_report = self._apply_obstacles(waypoints)
             self.raised_orbits = reaim_raised_orbits(waypoints, passes) if orbits and obstacle_report else []
 
+            # Kept only now, so that an error above leaves the previous mission as it was.
             self.obstacle_report = obstacle_report
             self.terrain_warnings = terrain_warnings
             self.segments = segments
             self.waypoints = waypoints
             self.mission_passes = passes
             self._create_layers(home_ground)
-            photos = sum(1 for wp in waypoints if wp.get("photo"))
-            dist = path_distance_m(waypoints)
-            flights = self._plan_flights()
-            grids = [p for p in passes if not is_orbit(p)]
-            gsd = " / ".join(f'{pass_spacing(p, profile, self._aspect())["gsd_cm_px"]:.2f}' for p in grids)
-            gsd = f" | GSD {gsd} cm/px" if grids else ""
-            passes_txt = f"{len(passes)} passes | " if len(passes) > 1 else ""
-            terrain_txt = f" | Home MSL {home_ground:.1f} m" if home_ground is not None else ""
-            self.lbl_status.setText(
-                f'{profile["drone"]} / {profile["mode"]} | Mission: {passes_txt}{len(waypoints)} waypoints | '
-                f'{photos} photos | {dist/1000:.2f} km{gsd}{terrain_txt}\n'
-                f'{self._flights_text(flights)}{self._mission_timing_text()}{self._terrain_text()}{self._obstacles_text()}{self._orbits_text(flights)}'
-            )
+            self.lbl_status.setText(self._mission_text(home_ground))
             self.btn_export.setEnabled(True)
         except Exception as exc:
             QMessageBox.critical(self, "GeoFly — error", str(exc))
             self.lbl_status.setText(f"Error: {exc}")
+
+    def _check_ready_to_generate(self):
+        """Raise ValueError, saying what to do, when something the mission needs is missing."""
+        if self.polygon_metric is None and not all(is_orbit(p) for p in self.passes):
+            raise ValueError("Select and load a polygon first.")
+        if self._has_orbits():
+            if self.building is None:
+                raise ValueError("Choose the building to orbit: select an orbit, then click the building or use its outline.")
+            if not supports_orbits(self._camera_profile()["dji_profile"]):
+                raise ValueError(ORBITS_UNSUPPORTED)
+            self._use_true_metres()
+        if self.home_metric is None:
+            raise ValueError("Set the Home point.")
+
+    def _set_heights(self, waypoints, passes, dem):
+        """Set every waypoint's height. Returns the ground height at Home, or None without a raster."""
+        home_ground = None
+        for number, settings in enumerate(passes, start=1):
+            if is_orbit(settings):
+                continue
+            in_pass = [wp for wp in waypoints if wp["pass"] == number]
+            if dem is not None:
+                home_ground = apply_terrain(in_pass, dem, self.metric_crs, self.home_metric, settings["altitude"])
+            else:
+                apply_constant_height(in_pass, settings["altitude"])
+        if any(is_orbit(p) for p in passes):  # after the grids, because the way to an orbit starts at their height
+            orbit_ground = apply_orbit_heights(
+                waypoints, passes, dem, self.metric_crs, self.home_metric, self._building_geometry(),
+                obstacles_checked=self.obstacles.isChecked(),
+            )
+            home_ground = orbit_ground if home_ground is None else home_ground
+        return home_ground
+
+    def _mission_text(self, home_ground):
+        """The summary of the generated mission, with its warnings."""
+        profile = self._camera_profile()
+        flights = self._plan_flights()
+        photos = sum(1 for wp in self.waypoints if wp.get("photo"))
+        parts = [
+            f"{len(self.waypoints)} waypoints",
+            f"{photos} photos",
+            f"{path_distance_m(self.waypoints) / 1000:.2f} km",
+        ]
+        grids = [p for p in self.mission_passes if not is_orbit(p)]
+        if grids:
+            gsd = " / ".join(f'{pass_spacing(p, profile, self._aspect())["gsd_cm_px"]:.2f}' for p in grids)
+            parts.append(f"GSD {gsd} cm/px")
+        if home_ground is not None:
+            parts.append(f"Home MSL {home_ground:.1f} m")
+        if len(self.mission_passes) > 1:
+            parts.insert(0, f"{len(self.mission_passes)} passes")
+        return (
+            f'{profile["drone"]} / {profile["mode"]} | Mission: {" | ".join(parts)}\n'
+            f"{self._flights_text(flights)}{self._mission_timing_text()}{self._terrain_text()}"
+            f"{self._obstacles_text()}{self._orbits_text(flights)}"
+        )
 
     def _set_orbit_speeds(self, waypoints, passes):
         set_orbit_speeds(
@@ -1219,6 +1257,7 @@ class GeoFlyDock(QDockWidget):
         )
 
     def _orbit_warnings(self, flights):
+        """Dangers of the mission's orbits, or [] when it has none."""
         if not any(is_orbit(p) for p in self.mission_passes):
             return []
         centre, reach = self._building_metric()
@@ -1280,80 +1319,65 @@ class GeoFlyDock(QDockWidget):
         self.canvas.refresh()
 
     def export(self):
+        """Write the generated mission as KMZ files, after asking about anything that looks wrong."""
         try:
             if not self.waypoints:
                 raise ValueError("Generate a mission before exporting.")
             if self.passes != self.mission_passes:
                 raise ValueError("The passes changed after the mission was generated. Generate it again before exporting.")
-            profile = self._camera_profile()
-            dji_profile = profile.get("dji_profile")
-            if not dji_profile:
-                QMessageBox.warning(
-                    self,
-                    "GeoFly — export unavailable",
-                    f'No DJI Fly export profile is configured for {profile["drone"]}.'
-                )
-                return
             self._set_orbit_speeds(self.waypoints, self.mission_passes)  # speed, hover or camera may have changed
-            timing = self._mission_timing()
-            if not timing["ok"]:
-                answer = QMessageBox.question(
-                    self,
-                    "GeoFly — photos too close together",
-                    f'{timing["too_short"]} of {timing["pairs"]} photo gaps are shorter than the '
-                    f'{timing["min_interval_s"]:.0f} s the camera needs, so some photos will be taken late '
-                    f'and overlap will be lower than planned.\n\nExport anyway?',
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
             flights = self._plan_flights()
-            too_long = [i for i, f in enumerate(flights, start=1) if not f["fits"]]
-            if too_long:
-                answer = QMessageBox.question(
-                    self,
-                    "GeoFly — flight longer than the battery",
-                    f'Flight {", ".join(map(str, too_long))} is estimated to take longer than '
-                    f'{self._usable_s() / 60.0:.1f} min (battery less reserve).\n\nExport anyway?',
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
-            if self.obstacle_report and self.obstacle_report["flight_starts"] != [f["start"] for f in flights]:
-                raise ValueError(
-                    "The settings changed how the mission is split into flights. "
-                    "Generate the mission again so each flight is checked for obstacles."
-                )
-            warnings = self.terrain_warnings + self._obstacle_warnings() + self._orbit_warnings(flights)
-            if warnings:
-                answer = QMessageBox.question(
-                    self,
-                    "GeoFly — check before flying",
-                    "\n\n".join(warnings) + "\n\nExport anyway?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
+            if not self._confirm_export(flights):
+                return
             path, _ = QFileDialog.getSaveFileName(self, "Save DJI KMZ", "GeoFly_QGIS_Mission.kmz", "KMZ (*.kmz)")
             if not path:
                 return
-            if path.lower().endswith(".kmz"):
-                path = path[:-4]
-
-            wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
-            to_wgs = QgsCoordinateTransform(self.metric_crs, wgs84, QgsProject.instance())
-            data = export_points(self.waypoints, to_wgs)
-            chunks = [data[f["start"]:f["end"] + 1] for f in flights]
-            first = self.mission_passes[0]
-            outputs = export_kmz(
-                path, data, first.get("altitude", first.get("height")), self.speed.value(), first["gimbal"],
-                dji_profile=dji_profile, hover_s=self.hover.value(), chunks=chunks,
-                own_speeds=self.own_speeds.isEnabled() and self.own_speeds.isChecked(),
-            )
+            outputs = self._write_kmz(path, flights)
             QMessageBox.information(self, "GeoFly", "KMZ created:\n" + "\n".join(outputs))
             self.lbl_status.setText(f"Export complete: {len(outputs)} KMZ file(s).")
         except Exception as exc:
             QMessageBox.critical(self, "GeoFly — export error", str(exc))
+
+    def _confirm_export(self, flights):
+        """Ask about each problem in turn. Returns whether to go on."""
+        timing = self._mission_timing()
+        if not timing["ok"] and not self._ask_export_anyway(
+            "GeoFly — photos too close together",
+            f'{timing["too_short"]} of {timing["pairs"]} photo gaps are shorter than the '
+            f'{timing["min_interval_s"]:.0f} s the camera needs, so some photos will be taken late '
+            f'and overlap will be lower than planned.',
+        ):
+            return False
+        too_long = [i for i, f in enumerate(flights, start=1) if not f["fits"]]
+        if too_long and not self._ask_export_anyway(
+            "GeoFly — flight longer than the battery",
+            f'Flight {", ".join(map(str, too_long))} is estimated to take longer than '
+            f'{self._usable_s() / 60.0:.1f} min (battery less reserve).',
+        ):
+            return False
+        # The way from Home was checked for the flights as they were split when generating.
+        if self.obstacle_report and self.obstacle_report["flight_starts"] != [f["start"] for f in flights]:
+            raise ValueError(
+                "The settings changed how the mission is split into flights. "
+                "Generate the mission again so each flight is checked for obstacles."
+            )
+        warnings = self.terrain_warnings + self._obstacle_warnings() + self._orbit_warnings(flights)
+        return not warnings or self._ask_export_anyway("GeoFly — check before flying", "\n\n".join(warnings))
+
+    def _ask_export_anyway(self, title, problem):
+        """Whether the user wants to export despite a problem. No is the default."""
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        return QMessageBox.question(self, title, f"{problem}\n\nExport anyway?", yes | no, no) == yes
+
+    def _write_kmz(self, path, flights):
+        """Write one file per flight and return their paths."""
+        wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+        to_wgs84 = QgsCoordinateTransform(self.metric_crs, wgs84, QgsProject.instance())
+        data = export_points(self.waypoints, to_wgs84)
+        first = self.mission_passes[0]
+        return export_kmz(
+            path, data, first.get("altitude", first.get("height")), self.speed.value(), first["gimbal"],
+            dji_profile=self._camera_profile()["dji_profile"], hover_s=self.hover.value(),
+            chunks=[data[f["start"]:f["end"] + 1] for f in flights],
+            own_speeds=self.own_speeds.isEnabled() and self.own_speeds.isChecked(),
+        )
