@@ -108,6 +108,7 @@ def line_ranges(waypoints):
 
 
 def _line_key(wp):
+    """Waypoints with the same key are on the same flight line."""
     return wp.get("grid"), wp.get("row")
 
 

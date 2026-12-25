@@ -1,3 +1,11 @@
+"""Write DJI Fly missions: KMZ files holding template.kml and waylines.wpml.
+
+There are two formats. The Mini 4 Pro uses the "legacy" one; the other drones use the
+"native" one, copied from files that DJI Fly wrote itself. The spacing and order of the
+XML below are checked against tests/golden, so any change shows up there.
+"""
+
+import math
 import os
 import time
 import zipfile
@@ -7,6 +15,7 @@ ORBITS_UNSUPPORTED = (
     "Orbits are not available for the DJI Mini 4 Pro: how its file format faces a point has not been confirmed."
 )
 MAX_HOVER_S = 30  # DJI Fly allows 0-30 s of hover per waypoint
+LEGACY_GIMBAL_SETTLE_S = 2.5  # wait after turning the camera, before the first photo
 MIN_GLOBAL_SPEED_MS, MAX_GLOBAL_SPEED_MS = 0.1, 15.0  # DJI Fly's limits
 WPML_NS_LEGACY = "http://www.dji.com/wpmz/1.0.6"
 WPML_NS_NATIVE = "http://www.uav.com/wpmz/1.0.2"
@@ -47,12 +56,18 @@ DJI_FLY_PROFILES = {
 }
 
 
-def supports_orbits(profile_key):
+def _is_native(profile_key):
     return get_dji_fly_profile(profile_key)["format"] == "native_djifly_102"
+
+
+def supports_orbits(profile_key):
+    """Only the native format is known to face a point."""
+    return _is_native(profile_key)
 
 
 def supports_own_speeds(profile_key):
-    return get_dji_fly_profile(profile_key)["format"] == "native_djifly_102"
+    """The legacy format writes one speed for the whole mission."""
+    return _is_native(profile_key)
 
 
 def separate_global_speed(waypoints, speed):
@@ -69,9 +84,81 @@ def separate_global_speed(waypoints, speed):
 
 
 def get_dji_fly_profile(profile_key):
+    """The export settings of a drone, as named by "dji_profile" in the camera profiles."""
     if profile_key not in DJI_FLY_PROFILES:
         raise ValueError(f"Unknown DJI Fly profile: {profile_key}")
     return DJI_FLY_PROFILES[profile_key]
+
+
+# -----------------------------------------------------------------------------
+# Actions at waypoints, shared by both formats
+# -----------------------------------------------------------------------------
+
+def _action_group(group_id, first_index, last_index, mode, actions):
+    """Actions that start on reaching waypoint first_index: together ("parallel") or in turn ("sequence")."""
+    joined = "\n".join(actions)
+    return f'''        <wpml:actionGroup>
+          <wpml:actionGroupId>{group_id}</wpml:actionGroupId>
+          <wpml:actionGroupStartIndex>{first_index}</wpml:actionGroupStartIndex>
+          <wpml:actionGroupEndIndex>{last_index}</wpml:actionGroupEndIndex>
+          <wpml:actionGroupMode>{mode}</wpml:actionGroupMode>
+          <wpml:actionTrigger>
+            <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
+          </wpml:actionTrigger>
+{joined}
+        </wpml:actionGroup>'''
+
+
+def _action(action_id, function, params):
+    """One action. params are its lines of settings."""
+    settings = "\n".join(f"              {line}" for line in params)
+    return f'''          <wpml:action>
+            <wpml:actionId>{action_id}</wpml:actionId>
+            <wpml:actionActuatorFunc>{function}</wpml:actionActuatorFunc>
+            <wpml:actionActuatorFuncParam>
+{settings}
+            </wpml:actionActuatorFuncParam>
+          </wpml:action>'''
+
+
+def _photo_action(action_id):
+    return _action(action_id, "takePhoto", ["<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>"])
+
+
+def _hover_action(action_id, seconds):
+    # DJI Fly itself writes whole seconds, so hovers chosen in the panel are whole too.
+    return _action(action_id, "hover", [f"<wpml:hoverTime>{seconds}</wpml:hoverTime>"])
+
+
+def _gimbal_rotate_action(action_id, gimbal_pitch, extra=()):
+    """Turn the camera to a pitch at once. extra are lines that only the native format has."""
+    return _action(action_id, "gimbalRotate", [
+        "<wpml:gimbalHeadingYawBase>aircraft</wpml:gimbalHeadingYawBase>",
+        "<wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>",
+        "<wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>",
+        f"<wpml:gimbalPitchRotateAngle>{int(gimbal_pitch)}</wpml:gimbalPitchRotateAngle>",
+        "<wpml:gimbalRollRotateEnable>0</wpml:gimbalRollRotateEnable>",
+        "<wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>",
+        "<wpml:gimbalYawRotateEnable>0</wpml:gimbalYawRotateEnable>",
+        "<wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>",
+        *extra,
+        "<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>",
+    ])
+
+
+def _gimbal_runs(waypoints, gimbal_pitch):
+    """Split the route into runs flown at one gimbal pitch: a list of (first index, last index, pitch).
+
+    A waypoint's own "gimbal" wins over the mission's gimbal_pitch.
+    """
+    runs = []
+    for idx, wp in enumerate(waypoints):
+        pitch = int(wp.get("gimbal", gimbal_pitch))
+        if runs and runs[-1][2] == pitch:
+            runs[-1][1] = idx
+        else:
+            runs.append([idx, idx, pitch])
+    return [tuple(run) for run in runs]
 
 
 # -----------------------------------------------------------------------------
@@ -129,85 +216,17 @@ def _build_legacy_template(global_height, speed, dji_profile):
 </kml>'''
 
 
-def _hover_action(action_id, hover_s, indent="          "):
-    # Same layout as a hover written by DJI Fly itself: whole seconds.
-    return f'''{indent}<wpml:action>
-{indent}  <wpml:actionId>{action_id}</wpml:actionId>
-{indent}  <wpml:actionActuatorFunc>hover</wpml:actionActuatorFunc>
-{indent}  <wpml:actionActuatorFuncParam>
-{indent}    <wpml:hoverTime>{int(hover_s)}</wpml:hoverTime>
-{indent}  </wpml:actionActuatorFuncParam>
-{indent}</wpml:action>'''
-
-
-def _gimbal_runs(waypoints, gimbal_pitch):
-    """Split the route into runs flown at one gimbal pitch: a list of (first index, last index, pitch).
-
-    A waypoint's own "gimbal" wins over the mission's gimbal_pitch.
-    """
-    runs = []
-    for idx, wp in enumerate(waypoints):
-        pitch = int(wp.get("gimbal", gimbal_pitch))
-        if runs and runs[-1][2] == pitch:
-            runs[-1][1] = idx
-        else:
-            runs.append([idx, idx, pitch])
-    return [tuple(run) for run in runs]
-
-
-def _legacy_action_group(idx, photo, first, gimbal_pitch, hover_s=0):
+def _legacy_action_group(idx, photo, new_pitch, hover_s=0):
+    """Everything done at one waypoint, in turn, or "" for nothing. new_pitch is None to leave the camera alone."""
     actions = []
-    action_id = 0
-    if first:
-        actions.append(f'''          <wpml:action>
-            <wpml:actionId>{action_id}</wpml:actionId>
-            <wpml:actionActuatorFunc>gimbalRotate</wpml:actionActuatorFunc>
-            <wpml:actionActuatorFuncParam>
-              <wpml:gimbalHeadingYawBase>aircraft</wpml:gimbalHeadingYawBase>
-              <wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
-              <wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
-              <wpml:gimbalPitchRotateAngle>{int(gimbal_pitch)}</wpml:gimbalPitchRotateAngle>
-              <wpml:gimbalRollRotateEnable>0</wpml:gimbalRollRotateEnable>
-              <wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
-              <wpml:gimbalYawRotateEnable>0</wpml:gimbalYawRotateEnable>
-              <wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>
-              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-            </wpml:actionActuatorFuncParam>
-          </wpml:action>''')
-        action_id += 1
-        actions.append(f'''          <wpml:action>
-            <wpml:actionId>{action_id}</wpml:actionId>
-            <wpml:actionActuatorFunc>hover</wpml:actionActuatorFunc>
-            <wpml:actionActuatorFuncParam>
-              <wpml:hoverTime>2.5</wpml:hoverTime>
-            </wpml:actionActuatorFuncParam>
-          </wpml:action>''')
-        action_id += 1
+    if new_pitch is not None:
+        actions.append(_gimbal_rotate_action(len(actions), new_pitch))
+        actions.append(_hover_action(len(actions), LEGACY_GIMBAL_SETTLE_S))
     if photo:
-        actions.append(f'''          <wpml:action>
-            <wpml:actionId>{action_id}</wpml:actionId>
-            <wpml:actionActuatorFunc>takePhoto</wpml:actionActuatorFunc>
-            <wpml:actionActuatorFuncParam>
-              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-            </wpml:actionActuatorFuncParam>
-          </wpml:action>''')
-        action_id += 1
-        if hover_s > 0:
-            # Sequence mode: take the photo, then hover so the camera is ready for the next one.
-            actions.append(_hover_action(action_id, hover_s))
-    if not actions:
-        return ""
-    joined = "\n".join(actions)
-    return f'''        <wpml:actionGroup>
-          <wpml:actionGroupId>{idx}</wpml:actionGroupId>
-          <wpml:actionGroupStartIndex>{idx}</wpml:actionGroupStartIndex>
-          <wpml:actionGroupEndIndex>{idx}</wpml:actionGroupEndIndex>
-          <wpml:actionGroupMode>sequence</wpml:actionGroupMode>
-          <wpml:actionTrigger>
-            <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
-          </wpml:actionTrigger>
-{joined}
-        </wpml:actionGroup>'''
+        actions.append(_photo_action(len(actions)))
+        if hover_s > 0:  # after the photo, so that the camera is ready for the next one
+            actions.append(_hover_action(len(actions), int(hover_s)))
+    return _action_group(idx, idx, idx, "sequence", actions) if actions else ""
 
 
 def _build_legacy_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, hover_s=0):
@@ -215,9 +234,7 @@ def _build_legacy_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, ho
     # The gimbal is set (and given time to settle) at the first waypoint of every run.
     run_starts = {start: pitch for start, _, pitch in _gimbal_runs(waypoints_wgs84, gimbal_pitch)}
     for idx, wp in enumerate(waypoints_wgs84):
-        action_group = _legacy_action_group(
-            idx, bool(wp.get("photo")), idx in run_starts, run_starts.get(idx, gimbal_pitch), hover_s
-        )
+        action_group = _legacy_action_group(idx, bool(wp.get("photo")), run_starts.get(idx), hover_s)
         if action_group:
             action_group = "\n" + action_group
         placemarks.append(f'''      <Placemark>
@@ -285,76 +302,30 @@ def _build_native_template(speed, dji_profile):
 
 
 def _native_gimbal_rotate_group(group_id, wp_index, gimbal_pitch):
-    return f'''        <wpml:actionGroup>
-          <wpml:actionGroupId>{group_id}</wpml:actionGroupId>
-          <wpml:actionGroupStartIndex>{wp_index}</wpml:actionGroupStartIndex>
-          <wpml:actionGroupEndIndex>{wp_index}</wpml:actionGroupEndIndex>
-          <wpml:actionGroupMode>parallel</wpml:actionGroupMode>
-          <wpml:actionTrigger>
-            <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
-          </wpml:actionTrigger>
-          <wpml:action>
-            <wpml:actionId>{group_id}</wpml:actionId>
-            <wpml:actionActuatorFunc>gimbalRotate</wpml:actionActuatorFunc>
-            <wpml:actionActuatorFuncParam>
-              <wpml:gimbalHeadingYawBase>aircraft</wpml:gimbalHeadingYawBase>
-              <wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
-              <wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
-              <wpml:gimbalPitchRotateAngle>{int(gimbal_pitch)}</wpml:gimbalPitchRotateAngle>
-              <wpml:gimbalRollRotateEnable>0</wpml:gimbalRollRotateEnable>
-              <wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
-              <wpml:gimbalYawRotateEnable>0</wpml:gimbalYawRotateEnable>
-              <wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>
-              <wpml:gimbalRotateTimeEnable>0</wpml:gimbalRotateTimeEnable>
-              <wpml:gimbalRotateTime>0</wpml:gimbalRotateTime>
-              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-            </wpml:actionActuatorFuncParam>
-          </wpml:action>
-        </wpml:actionGroup>'''
+    """Set the camera pitch at one waypoint."""
+    action = _gimbal_rotate_action(group_id, gimbal_pitch, extra=(
+        "<wpml:gimbalRotateTimeEnable>0</wpml:gimbalRotateTimeEnable>",
+        "<wpml:gimbalRotateTime>0</wpml:gimbalRotateTime>",
+    ))
+    return _action_group(group_id, wp_index, wp_index, "parallel", [action])
 
 
 def _native_gimbal_evenly_group(group_id, first_index, last_index, gimbal_pitch):
-    return f'''        <wpml:actionGroup>
-          <wpml:actionGroupId>{group_id}</wpml:actionGroupId>
-          <wpml:actionGroupStartIndex>{first_index}</wpml:actionGroupStartIndex>
-          <wpml:actionGroupEndIndex>{last_index}</wpml:actionGroupEndIndex>
-          <wpml:actionGroupMode>parallel</wpml:actionGroupMode>
-          <wpml:actionTrigger>
-            <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
-          </wpml:actionTrigger>
-          <wpml:action>
-            <wpml:actionId>{group_id}</wpml:actionId>
-            <wpml:actionActuatorFunc>gimbalEvenlyRotate</wpml:actionActuatorFunc>
-            <wpml:actionActuatorFuncParam>
-              <wpml:gimbalPitchRotateAngle>{int(gimbal_pitch)}</wpml:gimbalPitchRotateAngle>
-              <wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
-              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-            </wpml:actionActuatorFuncParam>
-          </wpml:action>
-        </wpml:actionGroup>'''
+    """Turn the camera smoothly to a pitch, or hold it there, between two waypoints."""
+    action = _action(group_id, "gimbalEvenlyRotate", [
+        f"<wpml:gimbalPitchRotateAngle>{int(gimbal_pitch)}</wpml:gimbalPitchRotateAngle>",
+        "<wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>",
+        "<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>",
+    ])
+    return _action_group(group_id, first_index, last_index, "parallel", [action])
 
 
-def _native_photo_group(group_id, wp_index, hover_action_id=None, hover_s=0):
-    hover = ""
+def _native_photo_group(group_id, wp_index, hover_action_id, hover_s=0):
+    """Take a photo, with a hover alongside it, as DJI Fly writes it, when hover_s is above 0."""
+    actions = [_photo_action(group_id)]
     if hover_s > 0:
-        # Parallel with takePhoto, as DJI Fly writes it.
-        hover = "\n" + _hover_action(hover_action_id, hover_s)
-    return f'''        <wpml:actionGroup>
-          <wpml:actionGroupId>{group_id}</wpml:actionGroupId>
-          <wpml:actionGroupStartIndex>{wp_index}</wpml:actionGroupStartIndex>
-          <wpml:actionGroupEndIndex>{wp_index}</wpml:actionGroupEndIndex>
-          <wpml:actionGroupMode>parallel</wpml:actionGroupMode>
-          <wpml:actionTrigger>
-            <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
-          </wpml:actionTrigger>
-          <wpml:action>
-            <wpml:actionId>{group_id}</wpml:actionId>
-            <wpml:actionActuatorFunc>takePhoto</wpml:actionActuatorFunc>
-            <wpml:actionActuatorFuncParam>
-              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-            </wpml:actionActuatorFuncParam>
-          </wpml:action>{hover}
-        </wpml:actionGroup>'''
+        actions.append(_hover_action(hover_action_id, int(hover_s)))
+    return _action_group(group_id, wp_index, wp_index, "parallel", actions)
 
 
 def _native_heading(wp):
@@ -366,7 +337,7 @@ def _native_heading(wp):
 
 
 def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, hover_s=0, global_speed=None):
-    # The skeleton below replicates the pattern observed in the native KMZ files provided by the user.
+    # The skeleton below replicates the pattern observed in the native KMZ files.
     # The only additions are the takePhoto actions required for GeoFly mapping.
     #
     # Between runs at different gimbal pitches, the camera turns smoothly over the leg into the
@@ -390,7 +361,7 @@ def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, ho
             group_id += 1
             groups.append(_native_gimbal_evenly_group(group_id, idx, last, pitch))
             group_id += 1
-        if bool(wp.get("photo")):
+        if wp.get("photo"):
             groups.append(_native_photo_group(group_id, idx, hover_action_id, hover_s))
             group_id += 1
             if hover_s > 0:
@@ -452,6 +423,7 @@ def _build_native_waylines(waypoints_wgs84, speed, gimbal_pitch, dji_profile, ho
 # -----------------------------------------------------------------------------
 
 def validate_waypoints(waypoints):
+    """Raise ValueError for a waypoint DJI Fly could not fly."""
     if not waypoints:
         raise ValueError("There are no waypoints to export.")
     for i, wp in enumerate(waypoints):
@@ -459,7 +431,7 @@ def validate_waypoints(waypoints):
             val = wp.get(key)
             if val is None:
                 raise ValueError(f"Waypoint {i}: missing field {key}.")
-            if val != val or val in (float("inf"), float("-inf")):
+            if not math.isfinite(val):
                 raise ValueError(f"Waypoint {i}: invalid field {key}.")
         if not (-90 <= wp["lat"] <= 90 and -180 <= wp["lon"] <= 180):
             raise ValueError(f"Waypoint {i}: invalid coordinates.")
@@ -468,23 +440,23 @@ def validate_waypoints(waypoints):
 
 
 def _export_one(path, chunk, global_height, speed, gimbal_pitch, dji_profile, hover_s=0, own_speeds=False):
-    profile = get_dji_fly_profile(dji_profile)
-    if profile["format"] == "native_djifly_102":
+    """Write one KMZ file."""
+    if _is_native(dji_profile):
         global_speed = separate_global_speed(chunk, speed) if own_speeds else speed
         template = _build_native_template(global_speed, dji_profile)
         waylines = _build_native_waylines(chunk, speed, gimbal_pitch, dji_profile, hover_s, global_speed)
-        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
-            z.writestr("wpmz/template.kml", template.encode("utf-8"))
-            z.writestr("wpmz/waylines.wpml", waylines.encode("utf-8"))
+        folder = "wpmz/"
     else:
         template = _build_legacy_template(global_height, speed, dji_profile)
         waylines = _build_legacy_waylines(chunk, speed, gimbal_pitch, dji_profile, hover_s)
-        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
-            z.writestr("template.kml", template.encode("utf-8"))
-            z.writestr("waylines.wpml", waylines.encode("utf-8"))
+        folder = ""
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr(f"{folder}template.kml", template.encode("utf-8"))
+        z.writestr(f"{folder}waylines.wpml", waylines.encode("utf-8"))
 
 
 def validate_chunks(chunks):
+    """Raise ValueError for a flight that is empty or too long for one KMZ file."""
     if not chunks:
         raise ValueError("There are no waypoints to export.")
     for n, chunk in enumerate(chunks, start=1):

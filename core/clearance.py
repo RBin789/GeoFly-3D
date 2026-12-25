@@ -19,10 +19,10 @@ DEFAULT_CLEARANCE_M = 10.0
 SIDE_MARGIN_M = 3.0          # GPS error, wind drift and corners cut at waypoints
 STEP_M = 2.0                 # longest piece of a leg checked at once
 MIN_COVERAGE = 0.9           # below this share of valid cells, a piece counts as unchecked
-HOME_RADIUS_M = 2.0
-HOME_SURROUNDINGS_M = 10.0
+HOME_RADIUS_M = 2.0          # Home's height is the lowest cell within this distance
+HOME_SURROUNDINGS_M = 10.0   # and is compared with the lowest within this one
 HOME_STEP_WARNING_M = 2.0    # Home this far above its surroundings is probably on a roof or tree
-TILE_PX = 1024
+TILE_PX = 1024               # large areas are read in squares of this size, to save memory
 
 
 class SurfaceRaster:
@@ -54,6 +54,7 @@ class SurfaceRaster:
         rect = QgsRectangle(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
         if self.to_raster is not None:
             rect = self.to_raster.transformBoundingBox(rect)
+        # Columns count from the west edge, rows from the north edge.
         c0 = math.floor((rect.xMinimum() - self.extent.xMinimum()) / self.px)
         c1 = math.floor((rect.xMaximum() - self.extent.xMinimum()) / self.px)
         r0 = math.floor((self.extent.yMaximum() - rect.yMaximum()) / self.py)
@@ -73,6 +74,7 @@ class SurfaceRaster:
         return low, high, found / wanted
 
     def _read(self, col, row, width, height):
+        """The valid values in a block of cells, as a flat array."""
         x = self.extent.xMinimum() + col * self.px
         y = self.extent.yMaximum() - row * self.py
         rect = QgsRectangle(x, y - height * self.py, x + width * self.px, y)
@@ -80,9 +82,8 @@ class SurfaceRaster:
         if block is None or not block.isValid():
             raise ValueError("Could not read the surface raster.")
         # Checked before convert(), which can drop a separate "no data" mask.
-        masked = block.hasNoData() and not block.hasNoDataValue()
         mask = None
-        if masked:
+        if block.hasNoData() and not block.hasNoDataValue():
             mask = np.array([block.isNoData(i) for i in range(width * height)])
         nodata = block.noDataValue() if block.hasNoDataValue() else None
         if not block.convert(Qgis.DataType.Float64):
@@ -101,6 +102,7 @@ def _xy(point):
 
 
 def _around(surface, xy, radius):
+    """surface.window for the square reaching radius to each side of a point."""
     x, y = xy
     return surface.window(x - radius, y - radius, x + radius, y + radius)
 
@@ -160,7 +162,7 @@ def apply_clearance(waypoints, surface, home_xy, clearance_m):
         check_leg(surface, _xy(a["point"]), _xy(b["point"]))
         for a, b in zip(waypoints, waypoints[1:])
     ]
-    if len(waypoints) == 1:
+    if len(waypoints) == 1:  # no legs, so check the spot itself
         legs = [check_leg(surface, _xy(waypoints[0]["point"]), _xy(waypoints[0]["point"]))]
 
     before = [float(wp["execute_h"]) for wp in waypoints]
@@ -172,6 +174,7 @@ def apply_clearance(waypoints, surface, home_xy, clearance_m):
             for j in (i, min(i + 1, len(waypoints) - 1)):
                 heights[j] = max(heights[j], needed)
 
+    # Raising a waypoint only ever adds clearance on both its legs, so one round is enough.
     # Waypoints that share a "level" (an orbit) stay level: all rise as far as the highest.
     levels = {}
     for wp, height in zip(waypoints, heights):
@@ -180,6 +183,7 @@ def apply_clearance(waypoints, surface, home_xy, clearance_m):
     heights = [max(h, levels.get(wp.get("level"), h)) for wp, h in zip(waypoints, heights)]
 
     def clearances(h):
+        """Clearance of every leg when the waypoints fly at heights h."""
         return [
             _leg_clearance(pieces, h[i], h[min(i + 1, len(h) - 1)], home_height)
             for i, pieces in enumerate(legs)

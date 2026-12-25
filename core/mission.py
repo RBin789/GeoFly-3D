@@ -2,9 +2,8 @@
 
 import math
 
+from .flight import SAME_POINT_M
 from .orbits import aim_height
-
-DUPLICATE_TOLERANCE_M = 0.05
 
 
 def merge_waypoints(first, second):
@@ -17,7 +16,7 @@ def merge_waypoints(first, second):
     second = list(second)
     if merged and second:
         p0, p1 = merged[-1]["point"], second[0]["point"]
-        if math.hypot(p1.x() - p0.x(), p1.y() - p0.y()) < DUPLICATE_TOLERANCE_M:
+        if math.hypot(p1.x() - p0.x(), p1.y() - p0.y()) < SAME_POINT_M:
             second = second[1:]
     merged.extend(second)
     return merged

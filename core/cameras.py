@@ -19,6 +19,8 @@ ASPECT_RATIOS = {
     "16:9": 9.0 / 16.0,
 }
 DEFAULT_ASPECT = "4:3"
+STRAIGHT_DOWN_DEG = -90
+SHALLOWEST_GROUND_DEG = -30  # above this the photo is mostly horizon and has no useful ground footprint
 
 CAMERA_PROFILES = {
     "mini5pro_12": {
@@ -165,7 +167,8 @@ BATTERY_MINUTES = {
 
 
 def profile_label(profile):
-    return f'{profile["mode"]}'
+    """How the camera list names a profile."""
+    return profile["mode"]
 
 
 def image_size_px(profile, aspect=DEFAULT_ASPECT):
@@ -178,13 +181,10 @@ def image_size_px(profile, aspect=DEFAULT_ASPECT):
 
 
 def _aspect_ratio(aspect):
+    """Height divided by width, or None for the sensor's own shape."""
     if aspect not in ASPECT_RATIOS:
         raise ValueError(f"Unknown photo format: {aspect}")
     return ASPECT_RATIOS[aspect]
-
-
-STRAIGHT_DOWN_DEG = -90
-SHALLOWEST_GROUND_DEG = -30  # above this the photo is mostly horizon and has no useful ground footprint
 
 
 def ground_tilt_rad(gimbal_deg):
@@ -235,10 +235,12 @@ def spacing_for_camera(altitude_agl_m, front_overlap_pct, side_overlap_pct, prof
     look_ahead = altitude_agl_m * math.tan(tilt)
     end_early = 0.0
     if tilt > 0:
+        # Positions in the photo, from its centre, as the tangent of the angle from the camera's axis.
         bottom = -sensor_h_mm / focal_mm / 2.0
         nearest = altitude_agl_m * math.tan(tilt + math.atan(bottom))
         end_early = min(look_ahead, margin + nearest)
         shared_from = bottom + (1.0 - front_overlap_pct / 100.0) * sensor_h_mm / focal_mm
+        # The next photo's bottom edge must land on the ground seen at shared_from in this one.
         photo_spacing = altitude_agl_m * (
             math.tan(tilt + math.atan(shared_from)) - math.tan(tilt + math.atan(bottom))
         )
